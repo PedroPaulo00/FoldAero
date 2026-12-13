@@ -1,6 +1,6 @@
 <lint-module
     format="1"
-    dir="C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android"
+    dir="C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android"
     name=":dream-media"
     type="LIBRARY"
     maven="android:dream-media:unspecified"

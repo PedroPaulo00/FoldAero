@@ -2,14 +2,23 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.4';
-  const GITHUB_URL = 'https://github.com/PedroPaulo00';
+  const APP_VERSION = '1.8';
+  const GITHUB_URL = 'https://github.com/PedroPaulo00/FoldAero';
   const TRASH_DAYS = 30;
   const CHUNK = 72;
   const FIRST_PAGE = 300; // mídias mostradas antes de a galeria inteira terminar de carregar
   const DAY = 86400000;
   const ALBUM_ORDER = ['Câmera', 'Screenshots', 'Downloads', 'WhatsApp', 'Imagens de Exemplo'];
-  const TABS = { geral: 'Geral', albuns: 'Álbuns', favoritos: 'Favoritos', lixeira: 'Lixeira' };
+  const THEMES = [
+    { id: 'light', label: 'Claro', bar: '#1c6fb8', dot: 'linear-gradient(135deg, #fff, #bcd9f2)' },
+    { id: 'dark', label: 'Escuro', bar: '#000000', dot: 'linear-gradient(135deg, #4b4f58, #050506)' },
+    { id: 'pink', label: 'Rosa', bar: '#c8417f', dot: 'linear-gradient(135deg, #ffd3e6, #d94c8e)' },
+    { id: 'green', label: 'Verde', bar: '#2e7d32', dot: 'linear-gradient(135deg, #cdf2b4, #2e7d32)' }
+  ];
+  const TABS = { geral: 'Geral', albuns: 'Álbuns', favoritos: 'Favoritos', lixeira: 'Lixeira', ocultos: 'Pasta oculta' };
+  const MAX_SHARE = 200; // acima disso o Android pode recusar a lista de arquivos
+  const MAX_WIDE_COLS = 14;
+  const PLAYER_QUEUE_SIDE = 200;
   const NM = window.NativeMedia; // null no navegador
   const IS_NATIVE = !!NM;
 
@@ -55,9 +64,12 @@
     meta: new Map(),
     folders: [],
     route: { tab: 'geral', album: null, folder: null },
+    search: { open: false, text: '', from: '', to: '' },
     selecting: false,
     selected: new Set(),
-    pickFor: null, // pasta que está recebendo itens (modo "Adicionar")
+    pickFor: null, // { folder } ou { album } que está recebendo itens (modo "Adicionar")
+    pick: null, // outro app pediu uma foto ou vídeo: { multiple, mimes }
+    lock: { configured: false, kind: '', appLock: false, hiddenLock: false, biometricEnabled: false, biometricAvailable: false, folders: [], appLocked: false, foldersLocked: false, retryAfter: 0 },
     cols: Math.min(6, Math.max(2, +store.get('dv-cols', 4) || 4)),
     rendered: 0,
     observer: null,
@@ -80,8 +92,13 @@
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   };
   const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const fmtSize = (b) => {
+    if (b < 1024) return `${b} B`;
+    const [v, unit] = b < 1048576 ? [b / 1024, 'KB'] : b < 1073741824 ? [b / 1048576, 'MB'] : [b / 1073741824, 'GB'];
+    return `${v.toLocaleString('pt-BR', { maximumFractionDigits: v < 100 ? 1 : 0 })} ${unit}`;
+  };
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const daysLeft = (it) => Math.max(0, Math.ceil((it.deletedAt + TRASH_DAYS * DAY - Date.now()) / DAY));
+  const daysLeft = (it) => Math.max(0, Math.ceil(((it.expires || it.deletedAt + TRASH_DAYS * DAY) - Date.now()) / DAY));
   const byDate = (a, b) => b.date - a.date;
   const byId = (id) => state.index.get(id);
   const displayName = (it) => it.name || fmtDate(it.date);
@@ -143,8 +160,11 @@
     return val;
   }
 
-  const active = () => memo('active', () => state.items.filter((i) => !i.deletedAt).sort(byDate));
-  const trashed = () => memo('trash', () => state.items.filter((i) => i.deletedAt).sort((a, b) => b.deletedAt - a.deletedAt));
+  const lockedAlbum = (name) => state.lock.foldersLocked && state.lock.folders.includes(name);
+  const pickable = (i) => !state.pick || state.pick.mimes.some((m) => m === '*/*' || m === i.mime || (m.endsWith('/*') && (i.mime || '').startsWith(m.slice(0, -1))));
+  const active = () => memo('active', () => state.items.filter((i) => !i.deletedAt && i.src !== 'hidden' && !lockedAlbum(i.album) && pickable(i)).sort(byDate));
+  const hiddenItems = () => memo('hidden', () => state.items.filter((i) => i.src === 'hidden').sort(byDate));
+  const trashed = () => memo('trash', () => state.items.filter((i) => i.deletedAt && !lockedAlbum(i.album)).sort((a, b) => b.deletedAt - a.deletedAt));
   const folderById = (id) => state.folders.find((f) => f.id === id);
   const folderItems = (f) => memo('f:' + f.id, () => f.items.map(byId).filter((i) => i && !i.deletedAt).sort(byDate));
   const sortedFolders = () => memo('folders', () => [...state.folders].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
@@ -161,10 +181,37 @@
     });
   }
 
+  const normalize = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const searching = () => { const s = state.search; return s.open && !!(s.text.trim() || s.from || s.to); };
+  const startOfDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+
+  let found = { key: null, version: -1, list: [] };
   function currentList() {
+    const scope = scopeList();
+    if (!searching()) return scope;
+    const { text, from, to } = state.search;
+    const { tab, album, folder } = state.route;
+    const key = [tab, album, folder, text, from, to].join('|');
+    if (found.key === key && found.version === state.version) return found.list;
+    const words = normalize(text).split(/\s+/).filter(Boolean);
+    // Datas invertidas valem como o mesmo intervalo
+    const [a, b] = from && to && from > to ? [to, from] : [from, to];
+    const lo = a ? startOfDay(a) : -Infinity;
+    const hi = b ? startOfDay(b) + DAY : Infinity;
+    const list = scope.filter((i) => {
+      if (i.date < lo || i.date >= hi) return false;
+      const name = normalize(i.name || '');
+      return words.every((w) => name.includes(w));
+    });
+    found = { key, version: state.version, list };
+    return list;
+  }
+
+  function scopeList() {
     const { tab, album, folder } = state.route;
     return memo(`list:${tab}:${album || ''}:${folder || ''}`, () => {
       if (tab === 'lixeira') return trashed();
+      if (tab === 'ocultos') return hiddenItems();
       if (tab === 'favoritos') return active().filter((i) => i.favorite);
       if (folder) { const f = folderById(folder); return f ? folderItems(f) : []; }
       if (album) return active().filter((i) => i.album === album);
@@ -177,9 +224,12 @@
   async function persist(list) {
     const local = [], meta = [], clear = [];
     list.forEach((i) => {
-      if (i.src !== 'device') local.push(i);
-      else if (i.favorite || i.deletedAt || i.alias) {
-        meta.push({ id: i.id, favorite: !!i.favorite, deletedAt: i.deletedAt || null, name: i.alias ? i.name : null });
+      // Quem está na lixeira do sistema não precisa da marcação do app
+      const mark = i.trashed ? null : i.deletedAt;
+      if (i.src === 'local') local.push(i);
+      else if (i.src !== 'device') return;
+      else if (i.favorite || mark || i.alias) {
+        meta.push({ id: i.id, favorite: !!i.favorite, deletedAt: mark || null, name: i.alias ? i.name : null });
       } else clear.push(i.id);
     });
     meta.forEach((m) => state.meta.set(m.id, m));
@@ -212,8 +262,8 @@
       if (u) { URL.revokeObjectURL(u); urls.delete(item.id + s); }
     });
   }
-  const thumbSrc = (it) => (it.src === 'device' ? NM.thumbUrl(it) : blobUrl(it, 'thumb'));
-  const fullSrc = (it) => (it.src === 'device' ? NM.fullUrl(it) : blobUrl(it, 'full'));
+  const thumbSrc = (it) => (it.src === 'local' ? blobUrl(it, 'thumb') : NM.thumbUrl(it));
+  const fullSrc = (it) => (it.src === 'local' ? blobUrl(it, 'full') : NM.fullUrl(it));
 
   // iOS: miniaturas/GIFs chegam de forma assíncrona; aplica nos blocos já desenhados
   function hydrate(items) {
@@ -406,6 +456,7 @@
         it.deletedAt = m.deletedAt || null;
         if (m.name) { it.name = m.name; it.alias = true; }
       }
+      if (it.trashed) it.deletedAt = it.expires ? it.expires - TRASH_DAYS * DAY : Date.now();
     });
     // Remove marcações de mídias que não existem mais no aparelho (só com a lista completa)
     if (complete) {
@@ -417,6 +468,9 @@
       lastScan = Date.now();
     }
     setItems([...state.items.filter((i) => i.src !== 'device'), ...list]);
+    if (complete) syncFolderRecords();
+    // A lista é recriada: o visualizador aberto passa a usar os novos objetos
+    if (!ui.viewer.hidden) view.list = view.list.map((i) => byId(i.id) || i);
   }
 
   async function loadDevice() {
@@ -425,11 +479,13 @@
 
   // Ao voltar para o app, procura fotos novas (ex.: tiradas com a câmera)
   function rescan(force = false, quiet = false) {
-    if (!IS_NATIVE || scanning || (!force && Date.now() - lastScan < 4000)) return scanning;
+    if (!IS_NATIVE || scanning || state.lock.appLocked || (!force && Date.now() - lastScan < 4000)) return scanning;
     scanning = (async () => {
       const before = state.access;
       try {
         state.access = await NM.status();
+        await NM.init();
+        syncManageItem();
         if (state.access === 'granted' || state.access === 'limited') {
           const sig = signature();
           await loadDevice();
@@ -448,7 +504,7 @@
     return scanning;
   }
 
-  const signature = () => state.items.length + ':' + state.items.reduce((a, i) => (a + (i.mod || 0) + i.date) % 1e12, 0);
+  const signature = () => state.items.length + ':' + state.items.reduce((a, i) => (a + (i.mod || 0) + i.date + (i.deletedAt ? 1 : 0)) % 1e12, 0);
 
   async function requestAccess() {
     try {
@@ -473,8 +529,67 @@
     render();
   }
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') rescan();
+  /* ---------- Primeira abertura ---------- */
+
+  async function firstRun() {
+    if (!state.pick && !view.fromIntent) await hiddenFolderNotice();
+    if (state.access === 'granted' || state.access === 'limited' || store.get('dv-asked')) return;
+    store.set('dv-asked', '1');
+    await requestAccess();
+  }
+
+  // O Android não avisa o app antes de desinstalar: o único momento de alertar é agora
+  async function hiddenFolderNotice() {
+    if (store.get('dv-hidden-notice')) return;
+    store.set('dv-hidden-notice', '1');
+    const hasItems = hiddenItems().length > 0;
+    const choice = await dialog({
+      title: 'Antes de começar',
+      icon: 'i-warning',
+      message: 'Desinstalar o FoldAero apaga a Pasta oculta.',
+      detail: 'O que você ocultar fica só dentro do app, fora da galeria e do backup. Se o app for desinstalado ou os dados dele forem apagados, esses itens são perdidos para sempre e não há como recuperar. Antes de desinstalar, abra a Pasta oculta e toque em "Exportar tudo".',
+      buttons: hasItems
+        ? [{ label: 'Exportar tudo', value: 'export', primary: true }, { label: 'Entendi', value: true }]
+        : [{ label: 'Entendi', value: true, primary: true }]
+    }).promise;
+    if (choice === 'export') await exportAllHidden();
+  }
+
+  async function exportAllHidden() {
+    const ids = hiddenItems().map((i) => i.id);
+    if (!ids.length) return false;
+    const ok = await confirmBox({
+      title: 'Exportar tudo',
+      icon: 'i-import',
+      message: `Exportar ${plural(ids.length, 'item', 'itens')} da Pasta oculta?`,
+      detail: 'Uma cópia de cada item vai para a pasta "FoldAero Exportados", visível na galeria e em outros apps. Os itens continuam ocultos aqui.',
+      ok: 'Exportar',
+      cancel: 'Cancelar'
+    });
+    return ok ? unhideItems(ids, true) : false;
+  }
+
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible') {
+      // O conteúdo não pode aparecer nos apps recentes nem no instante da volta
+      if (state.lock.configured) lui.cover.hidden = false;
+      return;
+    }
+    await syncLockState().catch(() => {});
+    lui.cover.hidden = true;
+    if (!ui.viewer.hidden) syncSystemBars();
+    if (view.inPlayer) {
+      view.inPlayer = false;
+      if (!ui.viewer.hidden) {
+        const key = await NM.playerCurrent().catch(() => null);
+        const i = view.list.findIndex((v) => v.id === key);
+        if (i >= 0 && i !== view.index) {
+          view.index = i;
+          showSlide();
+        }
+      }
+    }
+    rescan();
   });
 
   /* ======================= Ações sobre mídias ======================= */
@@ -486,34 +601,84 @@
     await persist(list);
   }
 
+  // Modo da lixeira: "system" no Android 11+, "direct" no iPhone (vai para Apagados, no Fotos) e "app" nos demais
+  const trashMode = () => (IS_NATIVE ? NM.trashMode : 'app');
+  // O sistema pergunta sozinho, a menos que o usuário tenha liberado o gerenciamento de mídia
+  const systemAsks = () => IS_NATIVE && NM.systemConfirm && !NM.canManage;
+
   async function moveToTrash(ids, { ask = true } = {}) {
     if (!ids.length) return false;
-    if (ask) {
+    const mode = trashMode();
+    const list = ids.map(byId).filter(Boolean);
+    const device = list.filter((i) => i.src === 'device');
+    if (ask && !(mode !== 'app' && device.length === list.length && systemAsks())) {
       const ok = await confirmBox({
         title: 'Excluir',
         icon: 'i-trash',
-        message: ids.length === 1
+        message: list.length === 1
           ? 'Tem certeza de que deseja mover este arquivo para a Lixeira?'
-          : `Tem certeza de que deseja mover estes ${ids.length} itens para a Lixeira?`,
-        detail: `Os itens ficam em "Excluídos Recentemente" por ${TRASH_DAYS} dias.`
+          : `Tem certeza de que deseja mover estes ${list.length} itens para a Lixeira?`,
+        detail: mode === 'direct' ? 'No iPhone, os itens ficam em "Apagados", no app Fotos.' : `Os itens ficam na Lixeira por ${TRASH_DAYS} dias.`
       });
       if (!ok) return false;
     }
     const now = Date.now();
-    const list = ids.map(byId).filter(Boolean);
-    list.forEach((i) => (i.deletedAt = now));
+    try {
+      if (mode === 'direct' && device.length) {
+        if (!(await NM.remove(device))) return false;
+        await dropItems(device);
+        toast('Excluído', `${plural(device.length, 'item foi', 'itens foram')} para "Apagados", no app Fotos.`, 'i-trash');
+        return true;
+      }
+      if (mode === 'system' && device.length && !(await NM.trash(device, true))) return false;
+    } catch (e) {
+      toast('Não foi possível excluir', 'O sistema não permitiu excluir estes arquivos.', 'i-warning');
+      return false;
+    }
+    list.forEach((i) => {
+      i.deletedAt = now;
+      if (mode === 'system' && i.src === 'device') {
+        i.trashed = true;
+        i.expires = now + TRASH_DAYS * DAY;
+      }
+    });
     changed();
     await persist(list);
-    toast('Movido para a Lixeira', `${plural(list.length, 'item', 'itens')} em Excluídos Recentemente.`, 'i-trash');
+    toast('Movido para a Lixeira', `${plural(list.length, 'item', 'itens')} na Lixeira.`, 'i-trash');
     return true;
   }
 
   async function restore(ids) {
     const list = ids.map(byId).filter(Boolean);
-    list.forEach((i) => (i.deletedAt = null));
+    const system = list.filter((i) => i.trashed);
+    try {
+      if (system.length && !(await NM.trash(system, false))) return false;
+    } catch (e) {
+      toast('Não foi possível restaurar', 'O sistema não permitiu restaurar estes arquivos.', 'i-warning');
+      return false;
+    }
+    list.forEach((i) => Object.assign(i, { deletedAt: null, trashed: false, expires: 0 }));
     changed();
     await persist(list);
     toast('Restaurado', `${plural(list.length, 'item voltou', 'itens voltaram')} para a galeria.`, 'i-restore');
+    return true;
+  }
+
+  // Tira itens da lista e limpa as referências em pastas e metadados
+  async function dropItems(list) {
+    const set = new Set(list.map((i) => i.id));
+    list.forEach(revoke);
+    setItems(state.items.filter((i) => !set.has(i.id)));
+    const touched = state.folders.filter((f) => f.items.some((id) => set.has(id)));
+    touched.forEach((f) => (f.items = f.items.filter((id) => !set.has(id))));
+    const localIds = list.filter((i) => i.src === 'local').map((i) => i.id);
+    const metaIds = list.filter((i) => i.src === 'device').map((i) => i.id);
+    metaIds.forEach((id) => state.meta.delete(id));
+    await Promise.all([
+      localIds.length && DB.remove('media', localIds),
+      metaIds.length && DB.remove('meta', metaIds),
+      touched.length && saveFolders(touched)
+    ]).catch(() => {});
   }
 
   async function purge(ids, { ask = true } = {}) {
@@ -521,7 +686,7 @@
     const list = ids.map(byId).filter(Boolean);
     const device = list.filter((i) => i.src === 'device');
     // No Android 11+ e no iOS o próprio sistema pede a confirmação da exclusão
-    if (ask && !(device.length === list.length && NM && NM.systemConfirm)) {
+    if (ask && !(device.length === list.length && systemAsks())) {
       const ok = await confirmBox({
         title: 'Excluir permanentemente',
         icon: 'i-warning',
@@ -541,28 +706,43 @@
         return false;
       }
     }
-    const set = new Set(list.map((i) => i.id));
-    list.forEach(revoke);
-    setItems(state.items.filter((i) => !set.has(i.id)));
-    // Limpa referências nas pastas e nos metadados
-    const touched = state.folders.filter((f) => f.items.some((id) => set.has(id)));
-    touched.forEach((f) => (f.items = f.items.filter((id) => !set.has(id))));
-    const localIds = list.filter((i) => i.src !== 'device').map((i) => i.id);
-    const metaIds = device.map((i) => i.id);
-    metaIds.forEach((id) => state.meta.delete(id));
-    await Promise.all([
-      localIds.length && DB.remove('media', localIds),
-      metaIds.length && DB.remove('meta', metaIds),
-      touched.length && saveFolders(touched)
-    ]).catch(() => {});
+    await dropItems(list);
+    await cleanRemovedFolders();
     return true;
+  }
+
+  // Itens marcados por versões anteriores passam para a lixeira do sistema
+  async function migrateTrash() {
+    if (!IS_NATIVE || NM.trashMode !== 'system') return;
+    const marks = state.items.filter((i) => i.src === 'device' && i.deletedAt && !i.trashed);
+    if (!marks.length) return;
+    const ok = await confirmBox({
+      title: 'Lixeira',
+      icon: 'i-trash-full',
+      message: `${plural(marks.length, 'item está', 'itens estão')} na Lixeira, mas ${marks.length === 1 ? 'continua visível' : 'continuam visíveis'} em outros apps.`,
+      detail: `Mover para a lixeira do sistema? Os arquivos somem dos outros apps e são apagados do aparelho em ${TRASH_DAYS} dias.`,
+      ok: 'Mover',
+      cancel: 'Depois'
+    });
+    if (!ok) return;
+    try {
+      if (!(await NM.trash(marks, true))) return;
+    } catch (e) {
+      toast('Não foi possível mover', 'O sistema não permitiu mover estes arquivos.', 'i-warning');
+      return;
+    }
+    const now = Date.now();
+    marks.forEach((i) => Object.assign(i, { trashed: true, expires: now + TRASH_DAYS * DAY, deletedAt: now }));
+    changed();
+    await persist(marks);
+    render({ keepScroll: true });
   }
 
   async function purgeExpired() {
     const limit = Date.now() - TRASH_DAYS * DAY;
-    const expired = state.items.filter((i) => i.deletedAt && i.deletedAt < limit);
+    const expired = state.items.filter((i) => i.deletedAt && !i.trashed && i.deletedAt < limit);
     if (!expired.length) return;
-    const local = expired.filter((i) => i.src !== 'device').map((i) => i.id);
+    const local = expired.filter((i) => i.src === 'local').map((i) => i.id);
     if (local.length) await purge(local, { ask: false });
     // Arquivos do aparelho precisam da confirmação do sistema
     const device = expired.filter((i) => i.src === 'device').map((i) => i.id);
@@ -579,14 +759,18 @@
 
   /* ======================= Pastas do usuário ======================= */
 
+  // Nomes em uso: pastas do usuário e, no app nativo, as pastas reais do aparelho
+  const folderNames = () => [...state.folders.filter((f) => !f.removing).map((f) => f.name), ...(IS_NATIVE ? [...albumsList().map(([n]) => n), ...state.lock.folders] : [])];
+
   function validName(name, except) {
     name = (name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     if (!name) return null;
-    if (/[\\/:*?"<>|]/.test(name)) {
+    if (/[\\/:*?"<>|]/.test(name) || /^\.+$/.test(name)) {
       toast('Nome inválido', 'O nome não pode conter: \\ / : * ? " < > |', 'i-warning');
       return null;
     }
-    if (state.folders.some((f) => f !== except && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) {
+    const lower = (s) => s.toLocaleLowerCase('pt-BR');
+    if (folderNames().some((n) => n !== except && lower(n) === lower(name))) {
       toast('Nome em uso', `Já existe uma pasta chamada "${name}".`, 'i-warning');
       return null;
     }
@@ -594,16 +778,24 @@
   }
 
   function suggestName() {
+    const used = folderNames();
     let n = 'Nova pasta', k = 2;
-    while (state.folders.some((f) => f.name === n)) n = `Nova pasta (${k++})`;
+    while (used.includes(n)) n = `Nova pasta (${k++})`;
     return n;
   }
 
+  // No app nativo a pasta só passa a existir no aparelho ao receber o primeiro arquivo
   async function newFolder() {
     const raw = await promptBox({ title: 'Nova pasta', message: 'Digite o nome da nova pasta:', value: suggestName(), ok: 'Criar' });
     const name = raw == null ? null : validName(raw);
     if (!name) return null;
-    const f = { id: uid(), name, created: Date.now(), items: [] };
+    // Uma pasta excluída que ainda esperava esvaziar dá lugar à nova com o mesmo nome
+    const replaced = state.folders.filter((x) => x.removing && x.name === name);
+    if (replaced.length) {
+      state.folders = state.folders.filter((x) => !replaced.includes(x));
+      await DB.remove('folders', replaced.map((x) => x.id)).catch(() => {});
+    }
+    const f = { id: uid(), name, created: Date.now(), items: [], real: IS_NATIVE, path: IS_NATIVE && NM.android ? `Pictures/${name}/` : '' };
     state.folders.push(f);
     changed();
     await saveFolders([f]);
@@ -630,30 +822,49 @@
 
   async function renameFolder(f) {
     const raw = await promptBox({ title: 'Renomear pasta', message: 'Novo nome da pasta:', value: f.name, ok: 'Renomear' });
-    const name = raw == null ? null : validName(raw, f);
+    const name = raw == null ? null : validName(raw, f.name);
     if (!name || name === f.name) return;
+    const before = f.name;
+    const dir = f.real ? f.path : '';
+    if (state.lock.folders.includes(before)) await setFolderLocks(state.lock.folders.map((n) => (n === before ? name : n)));
     f.name = name;
+    if (f.real && NM.android) f.path = `Pictures/${name}/`;
     changed();
     await saveFolders([f]);
+    if (dir && NM.removeEmptyDirs) await NM.removeEmptyDirs([dir]).catch(() => {});
+    else if (f.real && !NM.android) await NM.renameAlbum(before, name).catch(() => {});
     render({ keepScroll: true });
   }
 
   async function deleteFolder(f) {
+    const inTrash = f.real ? state.items.filter((i) => i.deletedAt && i.album === f.name).length : 0;
     const ok = await confirmBox({
       title: 'Excluir pasta',
       icon: 'i-folder',
       message: `Excluir a pasta "${f.name}"?`,
-      detail: 'As fotos e vídeos continuam na galeria. Só a pasta é removida.'
+      detail: f.items.length
+        ? 'As fotos e vídeos continuam na galeria. Só a pasta é removida.'
+        : inTrash
+          ? `A pasta está vazia, mas ${plural(inTrash, 'item dela está', 'itens dela estão')} na Lixeira. Ela sai do aparelho quando ${inTrash === 1 ? 'ele for excluído' : 'eles forem excluídos'}.`
+          : 'A pasta está vazia.'
     });
     if (!ok) return;
-    state.folders = state.folders.filter((x) => x !== f);
-    changed();
-    await DB.remove('folders', [f.id]).catch(() => {});
+    if (state.lock.folders.includes(f.name)) await setFolderLocks(state.lock.folders.filter((n) => n !== f.name));
+    if (f.real) {
+      f.removing = true;
+      changed();
+      await saveFolders([f]);
+      await cleanRemovedFolders();
+    } else {
+      state.folders = state.folders.filter((x) => x !== f);
+      changed();
+      await DB.remove('folders', [f.id]).catch(() => {});
+    }
     go('#/albuns');
     toast('Pasta excluída', `"${f.name}" foi removida.`, 'i-folder');
   }
 
-  // Escolhe (ou cria) a pasta de destino para os itens selecionados
+  // Escolhe (ou cria) a pasta de destino para os itens selecionados (navegador)
   async function chooseFolder() {
     const list = el('div', { class: 'pick-list' });
     const res = dialog({
@@ -673,11 +884,378 @@
     return v ? folderById(v) : null;
   }
 
-  function startPick(folderId) {
-    state.pickFor = folderId;
+  const hrefOf = (target) => (target.folder ? `#/albuns/p/${encodeURIComponent(target.folder)}` : `#/albuns/a/${encodeURIComponent(target.album)}`);
+
+  function startPick(target) {
+    state.pickFor = target;
     go('#/geral');
     enterSelection();
-    toast('Adicionar à pasta', 'Toque nas fotos e vídeos e depois em "Adicionar".', 'i-folder');
+    toast(IS_NATIVE ? 'Mover para a pasta' : 'Adicionar à pasta', `Toque nas fotos e vídeos e depois em "${IS_NATIVE ? 'Mover para cá' : 'Adicionar'}".`, 'i-folder');
+  }
+
+  /* ---------- Pastas reais (app nativo) ---------- */
+
+  // Pastas em que o Android aceita gravar cada tipo de mídia
+  const pathAllowed = (it, path) => (it.type === 'video' ? /^(DCIM|Movies|Pictures)\// : /^(DCIM|Pictures)\//).test(path);
+  const albumItems = (name) => (albumsList().find(([n]) => n === name) || [null, []])[1];
+
+  function pathInAlbum(name, it) {
+    const same = albumItems(name).find((i) => i.path && pathAllowed(it, i.path));
+    if (same) return same.path;
+    const record = recordOf(name);
+    return record && record.path && pathAllowed(it, record.path) ? record.path : `Pictures/${name}/`;
+  }
+
+  function renamedPath(it, name) {
+    const parts = (it.path || '').split('/').filter(Boolean);
+    if (parts.length > 1 && pathAllowed(it, it.path)) return [...parts.slice(0, -1), name].join('/') + '/';
+    return `Pictures/${name}/`;
+  }
+
+  const recordOf = (name) => state.folders.find((f) => f.real && f.name === name);
+
+  // O registro continua existindo com a pasta cheia: é ele que faz a pasta aparecer quando esvazia
+  function syncFolderRecords() {
+    if (state.pick) return;
+    const dirty = [];
+    state.folders.filter((f) => f.real).forEach((f) => {
+      const items = albumItems(f.name);
+      if (!items.length) return;
+      const inside = items.find((i) => i.path && pathAllowed(i, i.path));
+      const path = inside ? inside.path : f.path;
+      if (!f.color && !f.removing && path === f.path) return;
+      if (f.color) state.albumColors[f.name] = f.color;
+      delete f.color;
+      delete f.removing;
+      f.path = path;
+      dirty.push(f);
+    });
+    if (!dirty.length) return;
+    store.set('dv-album-colors', JSON.stringify(state.albumColors));
+    changed();
+    saveFolders(dirty);
+  }
+
+  // Pastas excluídas saem do disco quando ficam vazias de verdade (arquivos na Lixeira ainda ocupam a pasta)
+  async function cleanRemovedFolders() {
+    if (!IS_NATIVE) return;
+    const list = state.folders.filter((f) => f.removing);
+    if (!list.length) return;
+    let gone = list;
+    if (NM.removeEmptyDirs) {
+      const r = await NM.removeEmptyDirs(list.map((f) => f.path).filter(Boolean)).catch(() => ({ removed: [] }));
+      const removed = new Set(r.removed || []);
+      gone = list.filter((f) => !f.path || removed.has(f.path) || !/^(DCIM|Pictures|Movies)\//.test(f.path));
+    } else {
+      await Promise.all(list.map((f) => NM.deleteAlbum(f.name).catch(() => {})));
+    }
+    if (!gone.length) return;
+    state.folders = state.folders.filter((f) => !gone.includes(f));
+    changed();
+    await DB.remove('folders', gone.map((f) => f.id)).catch(() => {});
+  }
+
+  // Move ou copia de verdade e relê a galeria; resolve false se nada mudou
+  async function transfer(name, items, copy = false) {
+    const list = items.filter((i) => i && i.src === 'device' && (copy || i.album !== name));
+    if (!list.length) {
+      toast('Nada para mover', `Os itens selecionados já estão em "${name}".`, 'i-info');
+      return true;
+    }
+    const plan = list.map((item) => ({ item, path: pathInAlbum(name, item) }));
+    if (copy) await NM.ensureOriginalAccess().catch(() => {}); // sem ela a cópia perderia o GPS
+    toast(copy ? 'Copiando…' : 'Movendo…', `${plural(list.length, 'item', 'itens')} para "${name}".`, 'i-folder', 0);
+    let r;
+    try {
+      r = copy ? await NM.copy(plan, name) : await NM.move(plan, name);
+      if (r.cancelled) {
+        ui.balloon.hidden = true;
+        return false;
+      }
+      await loadDevice();
+    } catch (e) {
+      toast('Não foi possível concluir', 'O sistema não permitiu alterar estes arquivos.', 'i-warning', 5000);
+      return false;
+    }
+    const failed = (r.failed || []).length;
+    const ok = list.length - failed;
+    if (failed) toast('Concluído em parte', `${plural(ok, 'item foi', 'itens foram')} para "${name}"; ${plural(failed, 'falhou', 'falharam')}.`, 'i-warning', 5000);
+    else toast(copy ? 'Copiado' : 'Movido', `${plural(ok, 'item foi', 'itens foram')} para "${name}".`, 'i-folder');
+    return true;
+  }
+
+  // Resolve com { name, copy } ou null ao cancelar
+  async function chooseDestination() {
+    const current = state.route.album;
+    const names = [...new Set(folderNames())].filter((n) => n !== current && !lockedAlbum(n)).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const list = el('div', { class: 'pick-list' });
+    const keep = el('label', { class: 'check-row' }, '<input type="checkbox">Manter também onde está (copiar)');
+    const body = el('div');
+    body.append(list, keep);
+    const res = dialog({ title: 'Mover para pasta', icon: 'i-folder', message: 'Escolha a pasta de destino:', body, buttons: [{ label: 'Cancelar', value: null }] });
+    list.append(el('button', { class: 'pick-item', onclick: () => res.close({ create: true }) }, `${icon('i-import')}<span>Nova pasta…</span>`));
+    names.forEach((n) => {
+      const row = el('button', { class: 'pick-item', onclick: () => res.close({ name: n }) }, `${icon('i-folder')}<span></span><small>${plural(albumItems(n).length, 'item', 'itens')}</small>`);
+      $('span', row).textContent = n;
+      list.append(row);
+    });
+    const box = $('input', keep);
+    const v = await res.promise;
+    if (!v) return null;
+    if (v.create) {
+      const wanted = box.checked;
+      const f = await newFolder();
+      return f && { name: f.name, copy: wanted };
+    }
+    return { name: v.name, copy: box.checked };
+  }
+
+  async function renameAlbum(name) {
+    const raw = await promptBox({ title: 'Renomear pasta', message: 'Novo nome da pasta:', value: name, ok: 'Renomear' });
+    const to = raw == null ? null : validName(raw, name);
+    if (!to || to === name) return;
+    const items = albumItems(name);
+    const oldDirs = [...new Set(items.map((i) => i.path).filter(Boolean))];
+    toast('Renomeando…', `Movendo ${plural(items.length, 'item', 'itens')} para "${to}".`, 'i-rename', 0);
+    try {
+      if (NM.android) {
+        const r = await NM.move(items.map((item) => ({ item, path: renamedPath(item, to) })), to);
+        if (r.cancelled) { ui.balloon.hidden = true; return; }
+        if ((r.failed || []).length) toast('Concluído em parte', `${plural(r.failed.length, 'item não pôde', 'itens não puderam')} ser movidos.`, 'i-warning', 5000);
+        else ui.balloon.hidden = true;
+      } else {
+        if (!(await NM.renameAlbum(name, to))) { ui.balloon.hidden = true; return; }
+        ui.balloon.hidden = true;
+      }
+      const record = recordOf(name);
+      if (record) {
+        record.name = to;
+        await saveFolders([record]);
+      }
+      if (state.lock.folders.includes(name)) await setFolderLocks(state.lock.folders.map((n) => (n === name ? to : n)));
+      await loadDevice();
+      if (NM.removeEmptyDirs) await NM.removeEmptyDirs(oldDirs).catch(() => {});
+    } catch (e) {
+      toast('Não foi possível renomear', 'O sistema não permitiu alterar esta pasta.', 'i-warning', 5000);
+      return;
+    }
+    if (state.albumColors[name]) {
+      state.albumColors[to] = state.albumColors[name];
+      delete state.albumColors[name];
+      store.set('dv-album-colors', JSON.stringify(state.albumColors));
+    }
+    go(`#/albuns/a/${encodeURIComponent(to)}`);
+  }
+
+  async function deleteAlbum(name) {
+    const items = albumItems(name);
+    if (!NM.android) {
+      const ok = await confirmBox({
+        title: 'Excluir álbum',
+        icon: 'i-folder',
+        message: `Excluir o álbum "${name}"?`,
+        detail: 'As fotos e vídeos continuam na biblioteca do iPhone. Só o álbum é removido.'
+      });
+      if (!ok) return;
+      try {
+        if (!(await NM.deleteAlbum(name))) return;
+        await loadDevice();
+      } catch (e) {
+        toast('Não foi possível excluir', 'O sistema não permitiu excluir este álbum.', 'i-warning');
+        return;
+      }
+      go('#/albuns');
+      return;
+    }
+    const ok = await confirmBox({
+      title: 'Excluir pasta',
+      icon: 'i-trash',
+      message: `Excluir a pasta "${name}"?`,
+      detail: `${plural(items.length, 'item vai', 'itens vão')} para a Lixeira e ${items.length === 1 ? 'é apagado' : 'são apagados'} do aparelho em ${TRASH_DAYS} dias.`
+    });
+    if (!ok || !(await moveToTrash(items.map((i) => i.id), { ask: false }))) return;
+    delete state.albumColors[name];
+    store.set('dv-album-colors', JSON.stringify(state.albumColors));
+    if (state.lock.folders.includes(name)) await setFolderLocks(state.lock.folders.filter((n) => n !== name));
+    const record = recordOf(name);
+    if (record) {
+      record.removing = true;
+      await saveFolders([record]);
+      await cleanRemovedFolders();
+    }
+    go('#/albuns');
+  }
+
+  // Pastas virtuais de versões anteriores: a foto é movida para a primeira pasta e copiada para as outras.
+  // copyOnly marca que os movimentos já aconteceram, para uma conversão interrompida continuar só com as cópias.
+  async function migrateFolders() {
+    if (!IS_NATIVE || (state.access !== 'granted' && state.access !== 'limited')) return;
+    const legacy = state.folders.filter((f) => !f.real).sort((a, b) => a.created - b.created);
+    if (!legacy.length) return;
+    const seen = new Set(), moves = [], copies = [];
+    legacy.forEach((f) => {
+      folderItems(f).filter((i) => i.src === 'device').forEach((item) => {
+        if (!f.copyOnly && !seen.has(item.id)) {
+          seen.add(item.id);
+          moves.push({ f, item });
+        } else copies.push({ f, id: item.id });
+      });
+    });
+    const bytes = copies.reduce((t, c) => t + (byId(c.id).size || 0), 0);
+    const ok = await confirmBox({
+      title: 'Pastas reais',
+      icon: 'i-folder',
+      message: `Converter ${plural(legacy.length, 'pasta', 'pastas')} em ${legacy.length === 1 ? 'pasta real' : 'pastas reais'} no aparelho?`,
+      detail: `${plural(moves.length, 'item será movido', 'itens serão movidos')}.${copies.length ? ` Quem estava em mais de uma pasta ganha ${plural(copies.length, 'cópia', 'cópias')}, ocupando ${fmtSize(bytes)} a mais.` : ''}`,
+      ok: 'Converter',
+      cancel: 'Depois'
+    });
+    if (!ok) return;
+    toast('Convertendo pastas…', 'Não feche o app.', 'i-folder', 0);
+    try {
+      if (moves.length) {
+        const r = await NM.move(moves.map(({ f, item }) => ({ item, path: pathInAlbum(f.name, item), name: f.name })), null);
+        if (r.cancelled) { ui.balloon.hidden = true; return; }
+        const failed = new Set((r.failed || []).map(String));
+        moves.forEach(({ f, item }) => {
+          if (!failed.has(String(item.nid))) f.items = f.items.filter((id) => id !== item.id);
+        });
+      }
+      legacy.forEach((f) => { f.copyOnly = true; });
+      await saveFolders(legacy);
+      await loadDevice();
+      const plan = copies.filter((c) => byId(c.id)).map((c) => ({ item: byId(c.id), path: pathInAlbum(c.f.name, byId(c.id)), name: c.f.name, f: c.f }));
+      if (plan.length) {
+        await NM.ensureOriginalAccess().catch(() => {});
+        const r = await NM.copy(plan, null);
+        (r.copies || []).forEach(({ from, to }) => {
+          const done = plan.find((p) => String(p.item.nid) === String(from) && p.f.items.includes(p.item.id));
+          if (!done) return;
+          done.f.items = done.f.items.filter((id) => id !== done.item.id);
+          if (done.item.favorite && to) {
+            const meta = { id: 'd:' + to, favorite: true, deletedAt: null, name: null };
+            state.meta.set(meta.id, meta);
+            DB.putMany('meta', [meta]).catch(() => {});
+          }
+        });
+        await saveFolders(legacy);
+        await loadDevice();
+      }
+    } catch (e) {
+      toast('Conversão incompleta', 'Vamos tentar de novo na próxima abertura do app.', 'i-warning', 5000);
+      return;
+    }
+    // Pasta concluída: a cor passa para a pasta real; pasta sem arquivos fica planejada
+    const finished = legacy.filter((f) => !folderItems(f).length);
+    finished.forEach((f) => {
+      f.real = true;
+      f.items = [];
+      f.path = NM.android ? `Pictures/${f.name}/` : '';
+      delete f.copyOnly;
+    });
+    await saveFolders(finished);
+    changed();
+    syncFolderRecords();
+    const left = legacy.length - finished.length;
+    if (left) toast('Conversão incompleta', `${plural(left, 'pasta ainda tem', 'pastas ainda têm')} itens para converter.`, 'i-warning', 5000);
+    else toast('Pastas convertidas', 'Suas pastas agora existem de verdade no aparelho.', 'i-folder');
+    render({ keepScroll: true });
+  }
+
+  /* ---------- Pasta oculta (app nativo) ---------- */
+
+  async function loadHidden() {
+    if (!IS_NATIVE) return;
+    const locked = state.lock.appLocked || (state.lock.hiddenLock && state.lock.foldersLocked);
+    const hidden = locked || state.pick ? [] : await NM.hiddenList();
+    setItems([...state.items.filter((i) => i.src !== 'hidden'), ...hidden]);
+  }
+
+  async function hideItems(ids) {
+    const list = ids.map(byId).filter((i) => i && i.src === 'device');
+    if (!list.length) return false;
+    const ok = await confirmBox({
+      title: 'Ocultar',
+      icon: 'i-hide',
+      message: list.length === 1 ? 'Ocultar este item?' : `Ocultar estes ${list.length} itens?`,
+      detail: `Eles saem da galeria do aparelho e ficam só dentro do FoldAero. Se o app for desinstalado ou seus dados forem apagados, os itens ocultos são perdidos para sempre: exporte-os antes.${NM.keepsLocation ? '' : ' O Android pode pedir acesso à localização das mídias: sem ele, o GPS gravado nos arquivos não é mantido.'}`,
+      ok: 'Ocultar',
+      cancel: 'Cancelar'
+    });
+    if (!ok) return false;
+    await NM.ensureOriginalAccess().catch(() => {});
+    toast('Ocultando…', `${plural(list.length, 'item', 'itens')}.`, 'i-hide', 0);
+    try {
+      const r = await NM.hide(list);
+      if (r.cancelled) {
+        ui.balloon.hidden = true;
+        return false;
+      }
+      const moved = new Set((r.hidden || []).map(String));
+      await dropItems(list.filter((i) => moved.has(String(i.nid))));
+      await loadHidden();
+      const failed = list.length - moved.size;
+      if (failed) toast('Concluído em parte', `${plural(moved.size, 'item oculto', 'itens ocultos')}; ${plural(failed, 'falhou', 'falharam')}.`, 'i-warning', 5000);
+      else toast('Oculto', `${plural(moved.size, 'item está', 'itens estão')} na Pasta oculta.`, 'i-hide');
+      return moved.size > 0;
+    } catch (e) {
+      toast('Não foi possível ocultar', 'Os arquivos continuam na galeria.', 'i-warning', 5000);
+      return false;
+    }
+  }
+
+  async function unhideItems(ids, exporting = false) {
+    const list = ids.map(byId).filter((i) => i && i.src === 'hidden');
+    if (!list.length) return false;
+    toast(exporting ? 'Exportando…' : 'Reexibindo…', `${plural(list.length, 'item', 'itens')}.`, exporting ? 'i-import' : 'i-restore', 0);
+    try {
+      const r = await NM.unhide(list, exporting);
+      await loadHidden();
+      await loadDevice();
+      const failed = (r.failed || []).length;
+      const ok = (r.done || []).length;
+      if (failed) toast('Concluído em parte', `${plural(ok, 'item concluído', 'itens concluídos')}; ${plural(failed, 'falhou', 'falharam')}.`, 'i-warning', 5000);
+      else if (exporting) toast('Exportado', `${plural(ok, 'cópia está', 'cópias estão')} em "FoldAero Exportados".`, 'i-import');
+      else toast('Reexibido', `${plural(ok, 'item voltou', 'itens voltaram')} para a galeria.`, 'i-restore');
+      return ok > 0;
+    } catch (e) {
+      toast('Não foi possível concluir', 'Os itens continuam na Pasta oculta.', 'i-warning', 5000);
+      return false;
+    }
+  }
+
+  async function deleteHidden(ids) {
+    const list = ids.map(byId).filter((i) => i && i.src === 'hidden');
+    if (!list.length) return false;
+    const ok = await confirmBox({
+      title: 'Excluir permanentemente',
+      icon: 'i-warning',
+      message: list.length === 1 ? 'Excluir este item oculto permanentemente?' : `Excluir estes ${list.length} itens ocultos permanentemente?`,
+      detail: 'Esta ação não pode ser desfeita.',
+      ok: 'Excluir'
+    });
+    if (!ok) return false;
+    await NM.deleteHidden(list);
+    await loadHidden();
+    return true;
+  }
+
+  // Foto ou vídeo aberto a partir de outro app
+  async function openFromIntent() {
+    if (!NM || !NM.takeOpenIntent) return;
+    const open = await NM.takeOpenIntent().catch(() => null);
+    if (!open) return;
+    await refreshLock();
+    if (state.lock.appLocked && !(await askUnlock({ scope: 'app', cancelable: false }))) return;
+    if (!ui.modal.hidden && state.modalCancel) state.modalCancel();
+    if (!eui.root.hidden) closeEditor();
+    const known = open.mediaId && byId('d:' + open.mediaId);
+    const list = known && !known.deletedAt ? active() : [];
+    if (known && list.includes(known)) {
+      openViewer(list, list.indexOf(known), { fromIntent: true });
+      return;
+    }
+    openViewer([NM.externalItem(open)], 0, { external: true, fromIntent: true });
   }
 
   /* ======================= Cores das pastas ======================= */
@@ -839,13 +1417,28 @@
 
   function onRoute() {
     const r = parseRoute();
-    if (r.folder && !state.loading && !folderById(r.folder)) return go('#/albuns');
+    if (r.folder && !state.loading) {
+      const f = folderById(r.folder);
+      if (!f) return go('#/albuns');
+      if (f.real && albumItems(f.name).length) return go(`#/albuns/a/${encodeURIComponent(f.name)}`);
+    }
+    if (!state.loading && lockedRoute(r)) {
+      const wanted = location.hash;
+      history.replaceState(null, '', routeHash(state.route));
+      askUnlock({ scope: 'folders', title: 'Pasta bloqueada' }).then((ok) => {
+        if (ok) go(wanted);
+        else if (lockedRoute(state.route)) go('#/albuns');
+      });
+      return;
+    }
     if (sameRoute(r, state.route) && !state.forceRoute) return;
     state.forceRoute = false;
     state.route = r;
-    if (state.selecting && !(state.pickFor && r.tab === 'geral')) exitSelection(false);
+    closeSearch(false);
+    if (state.selecting && !state.pick && !(state.pickFor && r.tab === 'geral')) exitSelection(false);
     closeStart();
     render();
+    announce(`${r.album || (r.folder && (folderById(r.folder) || {}).name) || TABS[r.tab]}. ${ui.statusbar.textContent}`);
   }
 
   window.addEventListener('hashchange', onRoute);
@@ -890,6 +1483,9 @@
       if (tab === 'lixeira') {
         ui.content.append(el('div', { class: 'info-strip' },
           `${icon('i-info')}<span>Itens excluídos ficam aqui por ${TRASH_DAYS} dias antes de serem removidos permanentemente.</span>`));
+      } else if (tab === 'ocultos') {
+        ui.content.append(el('div', { class: 'info-strip' },
+          `${icon('i-warning')}<span>Estes itens existem só dentro do FoldAero. Desinstalar o app ou apagar os dados dele os perde para sempre: exporte antes.</span>`));
       } else if (IS_NATIVE && state.access === 'limited' && tab === 'geral') {
         const strip = el('div', { class: 'info-strip' },
           `${icon('i-info')}<span>Acesso limitado: o app vê só as fotos que você escolheu.</span>`);
@@ -903,7 +1499,7 @@
     renderStatus();
   }
 
-  const needsAccess = () => IS_NATIVE && state.access !== 'granted' && state.access !== 'limited' && state.route.tab !== 'lixeira';
+  const needsAccess = () => IS_NATIVE && state.access !== 'granted' && state.access !== 'limited' && state.route.tab !== 'lixeira' && state.route.tab !== 'ocultos';
 
   function renderAccess() {
     const denied = state.access === 'denied' && state.askedAccess;
@@ -929,7 +1525,7 @@
   function renderTaskbarBadges() {
     const n = trashed().length;
     const task = $('.task[data-tab="lixeira"]');
-    $('use', task).setAttribute('href', n ? '#i-trash-full' : '#i-trash');
+    $('img', task).src = `assets/task/${n ? 'trash-full' : 'trash'}.png`;
     let badge = $('.count', task);
     if (n) {
       if (!badge) task.append(badge = el('span', { class: 'count' }));
@@ -980,12 +1576,21 @@
     }
   }
 
+  // O nome sozinho não diz ao leitor de tela o que os selos mostram
+  function tileLabel(it) {
+    const parts = [displayName(it)];
+    if (it.type === 'video') parts.push(`vídeo${it.duration ? ', ' + fmtClock(it.duration) : ''}`);
+    if (it.type === 'gif') parts.push('GIF');
+    if (it.favorite) parts.push('favorito');
+    return parts.join(', ');
+  }
+
   function tile(it, opts, idx) {
-    const b = el('button', { class: 'tile' + (state.selected.has(it.id) ? ' selected' : ''), 'data-id': it.id, 'data-idx': idx, 'aria-label': displayName(it) });
+    const b = el('button', { class: 'tile' + (state.selected.has(it.id) ? ' selected' : ''), 'data-id': it.id, 'data-idx': idx, 'aria-label': tileLabel(it), 'aria-pressed': state.selecting ? String(state.selected.has(it.id)) : null });
     // GIFs usam o arquivo original para animar na grade
     const src = (it.type === 'gif' && fullSrc(it)) || thumbSrc(it);
     let html = '';
-    if (it.src !== 'device' && it.type === 'video' && !it.thumb) {
+    if (it.src === 'local' && it.type === 'video' && !it.thumb) {
       html += `<video src="${blobUrl(it, 'full')}#t=0.1" muted playsinline preload="metadata"></video>`;
     } else {
       html += `<img ${src ? `src="${src}"` : ''} alt="" loading="lazy" decoding="async">`;
@@ -1002,48 +1607,61 @@
     return b;
   }
 
-  function folderCard(href, name, items, color, target) {
+  function folderCard(href, name, items, color, target, locked = false) {
     const previews = items.slice(0, 3).reverse().map((i) => {
       const src = (i.type === 'gif' && fullSrc(i)) || thumbSrc(i);
-      return i.src !== 'device' && i.type === 'video' && !i.thumb
+      return i.src === 'local' && i.type === 'video' && !i.thumb
         ? '<span></span>'
         : `<img ${src ? `src="${src}"` : ''} alt="" loading="lazy" data-id="${esc(i.id)}">`;
     }).join('');
-    return el('a', { class: 'folder', href, style: folderStyle(color), 'data-folder': target.folder, 'data-album': target.album }, `
+    return el('a', { class: 'folder', href, style: folderStyle(color), 'data-folder': target.folder, 'data-album': target.album, 'data-locked': locked }, `
       <div class="folder-art">
         <div class="folder-back"></div>
         <div class="folder-papers">${previews}</div>
         <div class="folder-front"></div>
+        ${locked ? `<span class="folder-lock">${icon('i-lock')}</span>` : ''}
       </div>
       <span class="folder-name">${esc(name)}</span>
-      <span class="folder-count">${plural(items.length, 'item', 'itens')}</span>`);
+      <span class="folder-count">${locked ? 'Bloqueada' : plural(items.length, 'item', 'itens')}</span>`);
   }
+
+  // Pastas guardadas pelo app. No nativo, as criadas pelo usuário só aparecem aqui enquanto estão vazias
+  function shownFolders() {
+    if (!IS_NATIVE) return sortedFolders();
+    if (state.pick) return [];
+    return sortedFolders().filter((f) => !f.real || (!f.removing && !albumItems(f.name).length && !lockedAlbum(f.name)));
+  }
+
+  const lockedNames = () => (state.lock.foldersLocked && !state.pick ? [...state.lock.folders].sort((a, b) => a.localeCompare(b, 'pt-BR')) : []);
 
   function renderAlbums() {
     const albums = albumsList();
-    const folders = sortedFolders();
-    if (!albums.length && !folders.length) return renderEmpty();
+    const folders = shownFolders();
+    const locked = lockedNames();
+    if (!albums.length && !folders.length && !locked.length) return renderEmpty();
     const previews = [];
-
-    if (folders.length) {
-      ui.content.append(el('h3', { class: 'group-header' }, `Minhas pastas <small>(${folders.length})</small>`));
+    const section = (title, count, cards) => {
+      if (!cards.length) return;
+      if (title) ui.content.append(el('h3', { class: 'group-header' }, `${title} <small>(${count})</small>`));
       const wrap = el('div', { class: 'folders' });
-      folders.forEach((f) => {
-        const items = folderItems(f);
-        previews.push(...items.slice(0, 3));
-        wrap.append(folderCard(`#/albuns/p/${encodeURIComponent(f.id)}`, f.name, items, f.color, { folder: f.id }));
-      });
+      wrap.append(...cards);
       ui.content.append(wrap);
-    }
-    if (albums.length) {
-      if (folders.length) ui.content.append(el('h3', { class: 'group-header' }, `${IS_NATIVE ? 'Pastas do aparelho' : 'Pastas importadas'} <small>(${albums.length})</small>`));
-      const wrap = el('div', { class: 'folders' });
-      albums.forEach(([name, items]) => {
-        previews.push(...items.slice(0, 3));
-        wrap.append(folderCard(`#/albuns/a/${encodeURIComponent(name)}`, name, items, state.albumColors[name], { album: name }));
-      });
-      ui.content.append(wrap);
-    }
+    };
+    const card = (f) => {
+      const items = folderItems(f);
+      previews.push(...items.slice(0, 3));
+      return folderCard(`#/albuns/p/${encodeURIComponent(f.id)}`, f.name, items, f.color || state.albumColors[f.name], { folder: f.id });
+    };
+    const empties = folders.filter((f) => f.real);
+    const pending = folders.filter((f) => !f.real);
+    section(IS_NATIVE ? 'Pastas a converter' : 'Minhas pastas', pending.length, pending.map(card));
+    section('Pastas vazias', empties.length, empties.map(card));
+    section('Pastas bloqueadas', locked.length, locked.map((name) => folderCard(`#/albuns/a/${encodeURIComponent(name)}`, name, [], state.albumColors[name], { album: name }, true)));
+    const titled = pending.length || empties.length || locked.length;
+    section(titled ? (IS_NATIVE ? 'Pastas do aparelho' : 'Pastas importadas') : '', albums.length, albums.map(([name, items]) => {
+      previews.push(...items.slice(0, 3));
+      return folderCard(`#/albuns/a/${encodeURIComponent(name)}`, name, items, state.albumColors[name], { album: name });
+    }));
     // iOS: miniaturas das capas chegam depois
     if (NM && NM.async) {
       NM.loadThumbs(previews.filter((i) => i.src === 'device'), (batch) => batch.forEach((i) => {
@@ -1054,6 +1672,11 @@
 
   function renderEmpty() {
     const { tab, album, folder } = state.route;
+    if (searching()) {
+      const box = el('div', { class: 'empty' }, `${icon('i-search')}<h2>Nenhum resultado</h2><p>Tente outro nome ou outro período.</p>`);
+      ui.content.append(box);
+      return;
+    }
     const states = {
       geral: ['i-photos', 'Sua galeria está vazia', IS_NATIVE
         ? 'Nenhuma foto ou vídeo foi encontrado no aparelho.'
@@ -1062,7 +1685,10 @@
         ? 'Crie uma pasta para organizar suas fotos do seu jeito.'
         : 'Importe uma pasta e cada pasta vira um álbum, como no Windows Explorer.'],
       favoritos: ['i-star', 'Nenhum favorito', 'Toque na estrela ao visualizar uma mídia para guardá-la aqui.'],
-      lixeira: ['i-trash', 'A Lixeira está vazia', `Itens excluídos ficam aqui por ${TRASH_DAYS} dias antes da exclusão permanente.`]
+      lixeira: ['i-trash', 'A Lixeira está vazia', trashMode() === 'direct'
+        ? 'No iPhone, os itens excluídos ficam em "Apagados", no app Fotos.'
+        : `Itens excluídos ficam aqui por ${TRASH_DAYS} dias antes da exclusão permanente.`],
+      ocultos: ['i-hide', 'Nenhum item oculto', 'Selecione fotos ou vídeos na galeria e toque em "Ocultar". Eles saem da galeria e ficam só dentro do FoldAero.']
     };
     let [ico, h, p] = states[tab];
     if (album) [ico, h, p] = ['i-folder', 'Esta pasta está vazia', 'Não há itens neste álbum.'];
@@ -1070,7 +1696,7 @@
     const box = el('div', { class: 'empty' }, `${icon(ico)}<h2>${h}</h2><p>${p}</p>`);
     const row = el('div', { class: 'row' });
     if (folder) {
-      row.append(el('button', { class: 'btn primary', onclick: () => startPick(folder) }, `${icon('i-photos')}Adicionar`));
+      row.append(el('button', { class: 'btn primary', onclick: () => startPick({ folder }) }, `${icon('i-photos')}Adicionar`));
     } else if (tab === 'albuns') {
       row.append(el('button', { class: 'btn primary', onclick: () => newFolder().then((f) => f && render()) }, `${icon('i-folder')}Nova pasta`));
     }
@@ -1120,13 +1746,20 @@
     if (state.selecting) {
       const n = state.selected.size;
       const ids = () => [...state.selected];
+      if (state.pick) {
+        bar.append(cmd('Cancelar', 'i-close', () => finishPick([]), { cls: 'cancel' }));
+        if (state.pick.multiple) bar.append(el('span', { class: 'cmd-label' }, `${n}<span class="cmd-label-long"> ${n === 1 ? 'selecionado' : 'selecionados'}</span>`));
+        bar.append(cmd('Pesquisar', 'i-search', toggleSearch, { cls: 'ico' + (state.search.open ? ' on' : ''), disabled: !scopeList().length }), el('span', { class: 'cmd-spacer' }));
+        if (state.pick.multiple) bar.append(cmd('Escolher', 'i-check', () => finishPick(ids().map(byId)), { disabled: !n, cls: 'accept' }));
+        return;
+      }
       bar.append(
         cmd('Cancelar', 'i-close', () => {
           const back = state.pickFor;
           exitSelection();
-          if (back) go(`#/albuns/p/${encodeURIComponent(back)}`);
+          if (back) go(hrefOf(back));
         }, { cls: 'cancel' }),
-        el('span', { class: 'cmd-label' }, plural(n, 'selecionado', 'selecionados')),
+        el('span', { class: 'cmd-label' }, `${n}<span class="cmd-label-long"> ${n === 1 ? 'selecionado' : 'selecionados'}</span>`),
         cmd(n === list.length ? 'Nenhum' : 'Todos', n ? 'i-select' : 'i-select-off', () => {
           if (n === list.length) state.selected.clear();
           else list.forEach((i) => state.selected.add(i.id));
@@ -1134,22 +1767,44 @@
         }),
         el('span', { class: 'cmd-sep' })
       );
-      const pick = state.pickFor && folderById(state.pickFor);
+      const pick = state.pickFor;
       if (pick) {
-        bar.append(cmd('Adicionar', 'i-import', async () => {
-          await addToFolder(pick, ids());
+        bar.append(cmd(IS_NATIVE ? 'Mover para cá' : 'Adicionar', 'i-import', async () => {
+          if (IS_NATIVE) {
+            const name = pick.album || folderById(pick.folder).name;
+            if (!(await transfer(name, ids().map(byId)))) return;
+            exitSelection(false);
+            go(`#/albuns/a/${encodeURIComponent(name)}`);
+            return;
+          }
+          await addToFolder(folderById(pick.folder), ids());
           exitSelection(false);
-          go(`#/albuns/p/${encodeURIComponent(pick.id)}`);
-        }, { disabled: !n }));
+          go(hrefOf(pick));
+        }, { disabled: !n, cls: 'accept' }));
       } else if (isTrash) {
         bar.append(
           cmd('Restaurar', 'i-restore', afterSelection(() => restore(ids())), { disabled: !n }),
           cmd('Excluir', 'i-delete', afterSelection(() => purge(ids())), { disabled: !n, cls: 'danger' })
         );
+      } else if (tab === 'ocultos') {
+        bar.append(
+          cmd('Reexibir', 'i-restore', afterSelection(() => unhideItems(ids())), { disabled: !n }),
+          cmd('Exportar', 'i-import', afterSelection(() => unhideItems(ids(), true)), { disabled: !n }),
+          cmd('Excluir', 'i-delete', afterSelection(() => deleteHidden(ids())), { disabled: !n, cls: 'danger' })
+        );
       } else {
         const allFav = n > 0 && ids().every((id) => byId(id).favorite);
         bar.append(cmd(allFav ? 'Desfavoritar' : 'Favoritar', 'i-star', afterSelection(() => setFavorite(ids(), !allFav)), { disabled: !n }));
-        if (f) {
+        if (canShare) bar.append(cmd('Compartilhar', 'i-share', () => shareItems(ids().map(byId)), { disabled: !n }));
+        if (IS_NATIVE) {
+          bar.append(
+            cmd('Mover', 'i-folder', afterSelection(async () => {
+              const to = await chooseDestination();
+              return to ? transfer(to.name, ids().map(byId), to.copy) : false;
+            }), { disabled: !n }),
+            cmd('Ocultar', 'i-hide', afterSelection(() => hideItems(ids())), { disabled: !n })
+          );
+        } else if (f) {
           bar.append(cmd('Remover da pasta', 'i-folder', afterSelection(() => removeFromFolder(f, ids())), { disabled: !n }));
         } else {
           bar.append(cmd('Adicionar à pasta', 'i-folder', afterSelection(async () => {
@@ -1170,24 +1825,44 @@
       return;
     }
 
-    if (f) {
-      bar.append(cmd('Adicionar', 'i-import', () => startPick(f.id)));
+    if (f && IS_NATIVE && !f.real) {
+      bar.append(cmd('Converter', 'i-import', migrateFolders));
+    } else if (f) {
+      bar.append(cmd('Adicionar', 'i-import', () => startPick({ folder: f.id })));
+    } else if (album && IS_NATIVE) {
+      bar.append(cmd('Adicionar', 'i-import', () => startPick({ album })));
     } else if (isTrash) {
       bar.append(
         cmd('Esvaziar', 'i-delete', async () => {
           if (await purge(list.map((i) => i.id))) render();
         }, { disabled: !list.length, cls: 'danger' }),
-        cmd('Restaurar tudo', 'i-restore', async () => { await restore(list.map((i) => i.id)); render(); }, { disabled: !list.length })
+        cmd('Restaurar tudo', 'i-restore', async () => { if (await restore(list.map((i) => i.id))) render(); }, { disabled: !list.length })
       );
-    } else if (tab !== 'favoritos' && !IS_NATIVE) {
+    } else if (tab !== 'favoritos' && tab !== 'ocultos' && !IS_NATIVE) {
       bar.append(cmd('Importar', 'i-import', () => ui.fileInput.click()));
     }
     bar.append(cmd('Selecionar', 'i-select-off', () => enterSelection(), { disabled: !list.length }));
+    bar.append(cmd('Pesquisar', 'i-search', toggleSearch, { cls: 'ico' + (state.search.open ? ' on' : ''), disabled: !scopeList().length }));
     if (album || f) bar.append(cmd('Cor', 'i-palette', () => editColor({ album, folder }), { cls: 'ico' }));
+    if (IS_NATIVE && (album || (f && f.real))) {
+      const name = album || f.name;
+      const on = state.lock.folders.includes(name);
+      bar.append(cmd(on ? 'Desbloquear pasta' : 'Bloquear pasta', on ? 'i-unlock' : 'i-lock', () => toggleFolderLock(name), { cls: 'ico' }));
+    }
+    if (tab === 'ocultos') {
+      const on = state.lock.hiddenLock;
+      if (list.length) bar.append(cmd('Exportar tudo', 'i-import', exportAllHidden));
+      bar.append(cmd(on ? 'Desbloquear pasta' : 'Bloquear pasta', on ? 'i-unlock' : 'i-lock', toggleHiddenLock, { cls: 'ico' }));
+    }
     if (f) {
       bar.append(
         cmd('Renomear', 'i-rename', () => renameFolder(f), { cls: 'ico' }),
         cmd('Excluir pasta', 'i-delete', () => deleteFolder(f), { cls: 'ico' })
+      );
+    } else if (album && IS_NATIVE && NM.canEditAlbum(album)) {
+      bar.append(
+        cmd('Renomear', 'i-rename', () => renameAlbum(album), { cls: 'ico' }),
+        cmd('Excluir pasta', 'i-delete', () => deleteAlbum(album), { cls: 'ico' })
       );
     }
     bar.append(el('span', { class: 'cmd-spacer' }), zoomControl());
@@ -1197,6 +1872,7 @@
     const { tab, album, folder } = state.route;
     if (state.selecting) {
       if (state.selected.size) ui.statusbar.innerHTML = `${icon('i-select')}${plural(state.selected.size, 'item selecionado', 'itens selecionados')}`;
+      else if (state.pick && !state.pick.multiple) ui.statusbar.textContent = 'Toque no item que deseja escolher';
       else ui.statusbar.textContent = 'Toque nos itens ou arraste o dedo sobre eles';
       return;
     }
@@ -1205,24 +1881,102 @@
       return;
     }
     if (tab === 'albuns' && !album && !folder) {
-      const n = albumsList().length + state.folders.length;
+      const n = albumsList().length + shownFolders().length + lockedNames().length;
       ui.statusbar.innerHTML = `${icon('i-folder')}${plural(n, 'pasta', 'pastas')} · ${plural(active().length, 'item', 'itens')}`;
       return;
     }
     const list = currentList();
-    const ico = tab === 'favoritos' ? 'i-star' : tab === 'lixeira' ? 'i-trash' : (album || folder) ? 'i-folder' : 'i-photos';
+    if (searching()) {
+      ui.statusbar.innerHTML = `${icon('i-search')}${plural(list.length, 'resultado', 'resultados')}`;
+      return;
+    }
+    const ico = tab === 'favoritos' ? 'i-star' : tab === 'lixeira' ? 'i-trash' : tab === 'ocultos' ? 'i-hide' : (album || folder) ? 'i-folder' : 'i-photos';
     const s = summary(list);
     ui.statusbar.innerHTML = `${icon(ico)}${plural(list.length, 'item', 'itens')}${s ? ' — ' + s : ''}`;
+  }
+
+  // Deitado, a grade ganha colunas para as miniaturas manterem o tamanho que têm em pé
+  function syncCols() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const cols = w > h ? Math.min(MAX_WIDE_COLS, Math.round(state.cols * w / h)) : state.cols;
+    document.documentElement.style.setProperty('--cols', cols);
   }
 
   function setCols(n) {
     n = Math.min(6, Math.max(2, n));
     if (n === state.cols) return;
     state.cols = n;
-    document.documentElement.style.setProperty('--cols', n);
+    syncCols();
     store.set('dv-cols', n);
     const range = $('.zoom-ctl input', ui.commandbar);
     if (range) range.value = 8 - n;
+  }
+
+  /* ======================= Pesquisa ======================= */
+
+  const sui = { bar: $('#searchbar'), text: $('#s-text'), from: $('#s-from'), to: $('#s-to') };
+
+  function readSearch() {
+    Object.assign(state.search, { text: sui.text.value, from: sui.from.value, to: sui.to.value });
+    render();
+  }
+
+  function clearSearchFields() {
+    sui.text.value = sui.from.value = sui.to.value = '';
+    Object.assign(state.search, { text: '', from: '', to: '' });
+  }
+
+  function toggleSearch() {
+    if (state.search.open) return closeSearch();
+    state.search.open = true;
+    sui.bar.hidden = false;
+    renderCommandbar();
+    sui.text.focus();
+    // iOS: a lista do aparelho não traz os nomes dos arquivos
+    if (NM && NM.indexNames) {
+      NM.indexNames(state.items.filter((i) => i.src === 'device' && !i.name), () => { if (searching()) render({ keepScroll: true }); });
+    }
+  }
+
+  function closeSearch(redraw = true) {
+    if (!state.search.open) return;
+    const had = searching();
+    state.search.open = false;
+    sui.bar.hidden = true;
+    clearSearchFields();
+    if (redraw) { if (had) render(); else renderCommandbar(); }
+  }
+
+  let searchTimer = null;
+  sui.text.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(readSearch, 200);
+  });
+  sui.from.addEventListener('input', readSearch);
+  sui.to.addEventListener('input', readSearch);
+  $('#s-clear').addEventListener('click', () => { clearSearchFields(); render(); });
+
+  /* ======================= Compartilhar ======================= */
+
+  const canShare = IS_NATIVE || !!navigator.share;
+
+  async function shareItems(list) {
+    if (!list.length) return;
+    if (list.length > MAX_SHARE) {
+      toast('Seleção grande demais', `Compartilhe até ${MAX_SHARE} itens por vez.`, 'i-warning');
+      return;
+    }
+    try {
+      if (IS_NATIVE) {
+        await NM.share(list.filter((i) => i.src === 'device'));
+        return;
+      }
+      const files = list.map((i) => new File([i.blob], i.name, { type: i.mime || i.blob.type }));
+      if (navigator.canShare && !navigator.canShare({ files })) throw new Error('unsupported');
+      await navigator.share({ files });
+    } catch (e) {
+      if (e.name !== 'AbortError') toast('Não foi possível compartilhar', 'Este aparelho não conseguiu enviar estes arquivos.', 'i-warning');
+    }
   }
 
   /* ======================= Seleção ======================= */
@@ -1245,7 +1999,11 @@
   }
 
   function syncSelection() {
-    ui.content.querySelectorAll('.tile').forEach((t) => t.classList.toggle('selected', state.selected.has(t.dataset.id)));
+    ui.content.querySelectorAll('.tile').forEach((t) => {
+      t.classList.toggle('selected', state.selected.has(t.dataset.id));
+      if (state.selecting) t.setAttribute('aria-pressed', state.selected.has(t.dataset.id));
+      else t.removeAttribute('aria-pressed');
+    });
     renderCommandbar();
     renderStatus();
   }
@@ -1255,6 +2013,7 @@
     if (state.selected.has(id)) state.selected.delete(id);
     else state.selected.add(id);
     tileEl.classList.toggle('selected', state.selected.has(id));
+    tileEl.setAttribute('aria-pressed', state.selected.has(id));
     renderCommandbar();
     renderStatus();
   }
@@ -1268,7 +2027,7 @@
 
   ui.content.addEventListener('pointerdown', (e) => {
     const t = e.target.closest('.tile');
-    if (!t || e.button > 0) return;
+    if (!t || e.button > 0 || (state.pick && !state.pick.multiple)) return;
     press = {
       el: t, x: e.clientX, y: e.clientY, long: false,
       timer: setTimeout(() => {
@@ -1327,6 +2086,7 @@
     const card = e.target.closest('.folder');
     if (!card) return;
     e.preventDefault();
+    if (state.pick || card.dataset.locked != null) return;
     navigator.vibrate && navigator.vibrate(15);
     editColor({ folder: card.dataset.folder, album: card.dataset.album });
   });
@@ -1386,6 +2146,7 @@
     const wasLong = press && press.long;
     press = null;
     if (wasLong) return;
+    if (state.pick && !state.pick.multiple) return finishPick([byId(t.dataset.id)]);
     if (state.selecting) return toggleSelected(t);
     const list = currentList();
     openViewer(list, list.findIndex((i) => i.id === t.dataset.id));
@@ -1408,15 +2169,55 @@
   /* ======================= Visualizador ======================= */
 
   const MAX_ZOOM = 6;
-  const view = { list: [], index: 0, zoom: 1, rot: 0, panX: 0, panY: 0, show: null, trash: false, dirty: false, autoplay: false };
+  const view = { list: [], index: 0, zoom: 1, rot: 0, panX: 0, panY: 0, show: null, trash: false, hiddenView: false, external: false, fromIntent: false, dirty: false, autoplay: false, chrome: false, repeat: false, muted: false, volume: 1, seeking: false };
 
-  function openViewer(list, index) {
+  /* ---------- Barras: ocultas ao abrir, alternadas só pelo toque ---------- */
+
+  const vToggle = $('#v-toggle');
+
+  function setChrome(on) {
+    view.chrome = on;
+    ui.viewer.classList.toggle('chrome-on', on);
+    vToggle.setAttribute('aria-expanded', on);
+    vToggle.textContent = on ? 'Ocultar controles' : 'Mostrar controles';
+    syncSystemBars();
+    if (on) paintVideo();
+  }
+  const toggleChrome = () => setChrome(!view.chrome);
+
+  // Avisa o leitor de tela sem mover o foco
+  function announce(text) {
+    const box = $('#sr-status');
+    if (box) box.textContent = text;
+  }
+
+  // Só o tema escuro tem o cromo escuro: nos outros, os botões do sistema precisam ser escuros
+  function syncSystemBars() {
+    if (!IS_NATIVE) return;
+    const open = !ui.viewer.hidden;
+    NM.immersive(open && !view.chrome, open && view.chrome && document.documentElement.dataset.theme !== 'dark');
+  }
+  vToggle.addEventListener('click', toggleChrome);
+
+  function openViewer(list, index, opts = {}) {
     if (index < 0) return;
     // Cópia: a lista memorizada não pode ser alterada pelo visualizador
-    Object.assign(view, { list: list.slice(), index, trash: state.route.tab === 'lixeira', dirty: false, autoplay: true });
+    Object.assign(view, {
+      list: list.slice(), index, dirty: false, autoplay: true, external: false, fromIntent: false,
+      trash: state.route.tab === 'lixeira' && !opts.fromIntent,
+      hiddenView: state.route.tab === 'ocultos' && !opts.fromIntent
+    }, opts);
     ui.viewer.hidden = false;
+    document.documentElement.classList.add('viewing');
+    view.returnFocus = document.activeElement;
+    setChrome(false);
     if (!IS_NATIVE) history.pushState({ viewer: true }, '');
     showSlide();
+    vToggle.focus({ preventScroll: true }); // o leitor de tela começa no botão que mostra os controles
+    if (!store.get('dv-viewer-hint') && !(IS_NATIVE && current() && current().type === 'video')) {
+      store.set('dv-viewer-hint', '1');
+      toast('Controles escondidos', 'Toque na tela para mostrar ou esconder os controles.', 'i-info', 3600);
+    }
   }
 
   function closeViewer() {
@@ -1426,12 +2227,37 @@
 
   function hideViewer() {
     stopSlideshow();
+    clearTimeout(tapTimer);
+    const shown = current();
     ui.viewer.hidden = true;
-    ui.stage.innerHTML = '';
+    document.documentElement.classList.remove('viewing');
+    setChrome(false);
+    clearStage();
+    // Volta para a foto que estava aberta, ou para onde o foco estava
+    const tileShown = shown && ui.content.querySelector(`.tile[data-id="${CSS.escape(shown.id)}"]`);
+    const back = tileShown || (view.returnFocus && view.returnFocus.isConnected ? view.returnFocus : null);
+    if (back) back.focus({ preventScroll: true });
+    view.returnFocus = null;
     if (view.dirty) render({ keepScroll: true });
+    // Aberto por outro app: fechar devolve a pessoa para ele
+    if (view.fromIntent) {
+      view.fromIntent = false;
+      NM.minimize();
+    }
   }
 
   const current = () => view.list[view.index];
+
+  // Libera o decodificador do vídeo antes de trocar de mídia
+  function clearStage() {
+    const v = webVideo();
+    if (v) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
+    ui.stage.innerHTML = '';
+  }
 
   function setMediaSrc(it, node, url) {
     if (current() === it && node.isConnected && url) node.src = url;
@@ -1439,22 +2265,36 @@
 
   function updateViewerTitle(it) {
     $('#v-name').textContent = displayName(it);
-    $('#v-rename').hidden = view.trash;
+    const browsing = !view.trash && !view.hiddenView && !view.external;
+    $('#v-rename').hidden = !browsing;
+    $('#v-hide').hidden = !browsing || !IS_NATIVE;
     const meta = view.trash
       ? `Excluído · ${plural(daysLeft(it), 'dia restante', 'dias restantes')}`
       : `${fmtDate(it.date)} · ${it.album}`;
     $('#v-meta').textContent = `${view.index + 1} de ${view.list.length} · ${meta}`;
   }
 
-  // No app nativo o vídeo abre no player do sistema (decodificação por hardware, sempre em retrato)
+  // No app nativo o vídeo abre no player próprio, com decodificação por hardware
   function playNative(it) {
-    NM.play(it).catch(() => toast('Não foi possível reproduzir', 'O vídeo não pôde ser aberto.', 'i-warning'));
+    // Próximo e anterior andam pelos vídeos da lista aberta; as fotos ficam no visualizador
+    const videos = view.list.filter((i) => i.type === 'video');
+    const at = Math.max(0, videos.indexOf(it));
+    const from = Math.max(0, at - PLAYER_QUEUE_SIDE);
+    view.inPlayer = true;
+    NM.play(it, {
+      queue: videos.slice(from, at + PLAYER_QUEUE_SIDE + 1),
+      index: at - from,
+      title: displayName,
+      guarded: (v) => (v.src === 'hidden' ? state.lock.hiddenLock : state.lock.folders.includes(v.album)),
+      theme: document.documentElement.dataset.theme
+    }).catch(() => toast('Não foi possível reproduzir', 'O vídeo não pôde ser aberto.', 'i-warning'));
   }
 
   function showSlide(dir = 0) {
     const it = current();
     if (!it) return closeViewer();
-    view.zoom = 1; view.rot = 0; view.panX = 0; view.panY = 0;
+    clearTimeout(tapTimer);
+    view.zoom = 1; view.rot = 0; view.panX = 0; view.panY = 0; view.original = false; view.seeking = false;
     const slide = el('div', { class: 'slide' });
     let media;
     if (it.type === 'video' && IS_NATIVE) {
@@ -1462,16 +2302,24 @@
       const poster = NM.thumbUrl(it, 1080);
       if (poster) media.src = poster;
       else NM.loadThumbs([it], () => setMediaSrc(it, media, NM.thumbUrl(it)));
-      slide.append(media, el('button', { class: 'vplay', 'aria-label': 'Reproduzir vídeo', onclick: () => playNative(it) }, icon('i-play')));
+      slide.append(media, el('button', { class: 'vplay', 'aria-label': 'Reproduzir vídeo', onclick: () => playNative(it) }, icon('i-glyph-play')));
       if (view.autoplay && !view.show) playNative(it);
     } else {
       const full = fullSrc(it);
       if (it.type === 'video') {
         const poster = it.thumb && blobUrl(it, 'thumb');
-        media = el('video', { controls: true, autoplay: true, playsinline: true, controlslist: 'nofullscreen noremoteplayback', disablepictureinpicture: true, poster: poster || false });
+        media = el('video', { autoplay: true, playsinline: true, disablepictureinpicture: true, poster: poster || false });
         media.addEventListener('ended', () => { if (view.show) go1(1, true); });
+        bindVideo(media, slide);
       } else {
         media = el('img', { alt: displayName(it), draggable: 'false' });
+        // Formato que o aparelho não decodifica: fica a prévia gerada pelo sistema
+        media.addEventListener('error', () => {
+          const preview = it.src !== 'local' && NM.thumbUrl(it, 1080);
+          if (!preview || media.getAttribute('src') === preview) return;
+          media.src = preview;
+          toast('Mostrando prévia', 'Este aparelho não abre este formato em tamanho original.', 'i-info');
+        });
       }
       if (full) media.src = full;
       else {
@@ -1482,11 +2330,12 @@
       slide.append(media);
     }
     view.autoplay = false;
-    ui.stage.innerHTML = '';
+    clearStage();
     ui.stage.append(slide);
     if (dir) slide.animate([{ transform: `translateX(${dir * 40}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'ease-out' });
     updateViewerTitle(it);
     renderViewerBar();
+    announce(`${displayName(it)}. ${$('#v-meta').textContent}`);
   }
 
   function vb(label, ico, onclick, extra = {}) {
@@ -1498,47 +2347,210 @@
     const bar = ui.vbar;
     bar.innerHTML = '';
     const left = el('div', { class: 'vb-group' });
-    const mid = el('div', { class: 'vb-group' });
-    const right = el('div', { class: 'vb-group' });
+    const mid = el('div', { class: 'vb-group vb-mid' });
+    const right = el('div', { class: 'vb-group vb-right' });
     const single = view.list.length < 2;
     const still = it.type !== 'video';
+    const zoomBtn = () => vb('Zoom', view.zoom > 1 ? 'i-zoom-out' : 'i-zoom', () => setZoom(view.zoom > 1 ? 1 : 2.5));
 
     if (view.trash) {
       left.append(vb('Restaurar', 'i-restore', async () => {
-        await restore([it.id]);
+        if (!(await restore([it.id]))) return;
         view.dirty = true;
         dropCurrent();
       }));
+    } else if (view.hiddenView) {
+      left.append(
+        vb('Reexibir', 'i-restore', async () => {
+          if (!(await unhideItems([it.id]))) return;
+          view.dirty = true;
+          dropCurrent();
+        }),
+        vb('Exportar', 'i-import', () => unhideItems([it.id], true))
+      );
+      if (still) left.append(zoomBtn());
+    } else if (view.external) {
+      if (still) left.append(zoomBtn());
     } else {
+      if (canShare) left.append(vb('Compartilhar', 'i-share', () => shareItems([it])));
       left.append(
         vb(it.favorite ? 'Remover dos favoritos' : 'Favoritar', it.favorite ? 'i-star' : 'i-star-off', async () => {
           await setFavorite([it.id], !it.favorite);
           view.dirty = true;
           renderViewerBar();
-        }, { cls: it.favorite ? 'on' : '' }),
-        vb('Zoom', view.zoom > 1 ? 'i-zoom-out' : 'i-zoom', () => setZoom(view.zoom > 1 ? 1 : 2.5), { disabled: !still })
+        }, { cls: it.favorite ? 'on' : '' })
+      );
+      if (still) left.append(zoomBtn());
+    }
+
+    const webVideoItem = it.type === 'video' && !IS_NATIVE;
+    const prev = vb('Anterior', 'i-prev', () => go1(-1), { disabled: single });
+    const next = vb('Próximo', 'i-next', () => go1(1), { disabled: single });
+    if (webVideoItem) {
+      // O orbe central toca o vídeo; a apresentação de slides fica com as ações do item
+      mid.append(prev, vb(view.show ? 'Pausar apresentação' : 'Apresentação de slides', view.show ? 'i-pause' : 'i-slideshow', toggleSlideshow, { disabled: single }), next);
+    } else {
+      mid.append(
+        prev,
+        el('button', { class: 'vb vb-main', 'aria-label': view.show ? 'Pausar apresentação' : 'Apresentação de slides', onclick: toggleSlideshow, disabled: single },
+          icon(view.show ? 'i-pause' : 'i-slideshow')),
+        next
       );
     }
 
-    mid.append(
-      vb('Anterior', 'i-prev', () => go1(-1), { disabled: single }),
-      el('button', { class: 'vb vb-main', 'aria-label': view.show ? 'Pausar apresentação' : 'Apresentação de slides', onclick: toggleSlideshow, disabled: single },
-        icon(view.show ? 'i-pause' : 'i-slideshow')),
-      vb('Próximo', 'i-next', () => go1(1), { disabled: single })
-    );
-
-    if (!view.trash) {
-      right.append(
-        vb('Editar', 'i-crop', () => openEditor(it), { disabled: it.type !== 'image' }),
-        vb('Girar', 'i-rotate', rotate, { disabled: !still })
-      );
+    if (!view.trash && !view.hiddenView && !view.external) {
+      if (it.type === 'image') right.append(vb('Editar', 'i-crop', () => openEditor(it)));
+      if (still) right.append(vb('Girar', 'i-rotate', rotate));
+    } else if ((view.hiddenView || view.external) && still) {
+      right.append(vb('Girar', 'i-rotate', rotate));
     }
-    right.append(vb(view.trash ? 'Excluir permanentemente' : 'Excluir', 'i-delete', async () => {
-      const ok = view.trash ? await purge([it.id]) : await moveToTrash([it.id]);
-      if (ok) { view.dirty = true; dropCurrent(); }
+    if (!view.external) {
+      right.append(vb(view.trash || view.hiddenView ? 'Excluir permanentemente' : 'Excluir', 'i-delete', async () => {
+        const ok = view.hiddenView ? await deleteHidden([it.id]) : view.trash ? await purge([it.id]) : await moveToTrash([it.id]);
+        if (ok) { view.dirty = true; dropCurrent(); }
+      }));
+    }
+
+    if (webVideoItem) {
+      bar.append(videoSeekRow(), el('div', { class: 'wmp-row' }));
+      const row = bar.lastChild;
+      row.append(videoTransport(), el('div', { class: 'wmp-capsule wmp-actions' }));
+      row.lastChild.append(left, mid, right);
+      paintVideo();
+      return;
+    }
+    const capsule = el('div', { class: 'wmp-capsule wmp-photo' });
+    capsule.append(left, mid, right);
+    bar.append(capsule);
+  }
+
+  /* ---------- Controles do vídeo no navegador (no app nativo quem cuida é o PlayerActivity) ---------- */
+
+  const webVideo = () => $('.slide video', ui.stage);
+  const SEEK_STEP = 10;
+  const SEEK_MAX = 1000;
+
+  const fmtClock = (s) => {
+    s = Math.max(0, Math.round(s) || 0);
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+  };
+  const fillRange = (input) => input.style.setProperty('--fill', `${(input.value - input.min) / (input.max - input.min) * 100}%`);
+
+  function bindVideo(v, slide) {
+    v.loop = view.repeat;
+    v.muted = view.muted;
+    v.volume = view.volume;
+    // Parado ou no fim, o orbe grande fica visível mesmo com as barras escondidas
+    const big = el('button', { class: 'vplay', 'aria-label': 'Reproduzir vídeo', hidden: true, onclick: () => togglePlay(v) }, icon('i-glyph-play'));
+    slide.append(big);
+    const sync = () => {
+      big.hidden = !v.paused;
+      paintPlayButton(v);
+    };
+    v.addEventListener('play', sync);
+    v.addEventListener('pause', sync);
+    v.addEventListener('ended', sync);
+    v.addEventListener('canplay', () => setTimeout(sync, 300), { once: true });
+    v.addEventListener('timeupdate', paintVideo);
+    v.addEventListener('durationchange', paintVideo);
+  }
+
+  function togglePlay(v) {
+    if (v.paused || v.ended) v.play().catch(() => toast('Não foi possível reproduzir', 'O navegador não abriu este vídeo.', 'i-warning'));
+    else v.pause();
+  }
+
+  function paintPlayButton(v) {
+    const b = $('#wmp-play', ui.vbar);
+    if (!b) return;
+    const playing = !v.paused && !v.ended;
+    b.setAttribute('aria-label', playing ? 'Pausar' : 'Reproduzir');
+    $('use', b).setAttribute('href', playing ? '#i-pause' : '#i-glyph-play');
+  }
+
+  // Com as barras escondidas não há o que pintar
+  function paintVideo() {
+    const v = webVideo();
+    const seek = $('#wmp-seek', ui.vbar);
+    if (!v || !seek || !view.chrome) return;
+    const d = isFinite(v.duration) ? v.duration : 0;
+    $('#wmp-dur', ui.vbar).textContent = fmtClock(d);
+    if (view.seeking) return;
+    seek.value = d ? v.currentTime / d * SEEK_MAX : 0;
+    fillRange(seek);
+    $('#wmp-pos', ui.vbar).textContent = fmtClock(v.currentTime);
+    paintPlayButton(v);
+  }
+
+  function videoSeekRow() {
+    const seek = el('input', { id: 'wmp-seek', class: 'wmp-range', type: 'range', min: 0, max: SEEK_MAX, step: 1, value: 0, 'aria-label': 'Posição do vídeo' });
+    const target = () => {
+      const v = webVideo();
+      return v && isFinite(v.duration) ? seek.value / SEEK_MAX * v.duration : null;
+    };
+    seek.addEventListener('pointerdown', () => { view.seeking = true; });
+    seek.addEventListener('input', () => {
+      fillRange(seek);
+      const t = target();
+      if (t != null) $('#wmp-pos', ui.vbar).textContent = fmtClock(t);
+    });
+    seek.addEventListener('change', () => {
+      const t = target();
+      if (t != null) webVideo().currentTime = t;
+      view.seeking = false;
+    });
+    seek.addEventListener('pointercancel', () => { view.seeking = false; });
+    const row = el('div', { class: 'wmp-seek-row' }, '<span class="wmp-time" id="wmp-pos">0:00</span>');
+    row.append(seek, el('span', { class: 'wmp-time', id: 'wmp-dur' }, '0:00'));
+    return row;
+  }
+
+  function videoTransport() {
+    const withVideo = (fn) => () => { const v = webVideo(); if (v) fn(v); };
+    const seekBy = (delta) => withVideo((v) => { v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta)); paintVideo(); });
+    const vol = el('input', { class: 'wmp-range wmp-volume', type: 'range', min: 0, max: 100, step: 1, value: view.muted ? 0 : Math.round(view.volume * 100), 'aria-label': 'Volume' });
+    fillRange(vol);
+    const mute = vb(view.muted ? 'Ativar o som' : 'Desativar o som', view.muted ? 'i-mute' : 'i-volume', withVideo((v) => {
+      view.muted = !view.muted;
+      v.muted = view.muted;
+      paintMute();
     }));
+    const paintMute = () => {
+      const off = view.muted || !view.volume;
+      mute.setAttribute('aria-label', off ? 'Ativar o som' : 'Desativar o som');
+      $('use', mute).setAttribute('href', off ? '#i-mute' : '#i-volume');
+      vol.value = view.muted ? 0 : Math.round(view.volume * 100);
+      fillRange(vol);
+    };
+    vol.addEventListener('input', withVideo((v) => {
+      view.volume = vol.value / 100;
+      view.muted = false;
+      v.volume = view.volume;
+      v.muted = false;
+      paintMute();
+    }));
+    const repeat = vb('Repetir', 'i-repeat', withVideo((v) => {
+      view.repeat = !view.repeat;
+      v.loop = view.repeat;
+      repeat.classList.toggle('on', view.repeat);
+      repeat.setAttribute('aria-pressed', view.repeat);
+    }), { cls: view.repeat ? 'on' : '' });
+    repeat.setAttribute('aria-pressed', view.repeat);
 
-    bar.append(left, mid, right);
+    const transport = el('div', { class: 'wmp-capsule wmp-transport' });
+    const extras = el('div', { class: 'vb-group' });
+    extras.append(repeat, vb('Parar', 'i-stop', withVideo((v) => { v.pause(); v.currentTime = 0; paintVideo(); })));
+    const main = el('div', { class: 'vb-group vb-mid' });
+    main.append(
+      vb('Voltar 10 segundos', 'i-rew', seekBy(-SEEK_STEP)),
+      el('button', { class: 'vb vb-main', id: 'wmp-play', 'aria-label': 'Reproduzir', onclick: withVideo(togglePlay) }, icon('i-glyph-play')),
+      vb('Avançar 10 segundos', 'i-fwd', seekBy(SEEK_STEP))
+    );
+    const sound = el('div', { class: 'vb-group vb-right' });
+    sound.append(mute, vol);
+    transport.append(extras, main, sound);
+    return transport;
   }
 
   // Remove o item atual da lista do visualizador (após excluir/restaurar)
@@ -1567,10 +2579,20 @@
 
   const zoomable = () => $('.slide img:not(.poster)', ui.stage);
 
+  // Tamanho da foto na tela: ela é enquadrada (object-fit) dentro de um quadro do tamanho do palco
+  function fittedSize(media) {
+    const W = media.clientWidth, H = media.clientHeight;
+    const nw = media.naturalWidth, nh = media.naturalHeight;
+    if (!nw || !nh) return [W, H];
+    const k = Math.min(W / nw, H / nh);
+    return [nw * k, nh * k];
+  }
+
   // Escala extra para a foto girada de lado continuar cabendo na tela
   function rotationFit(media) {
     if (!(view.rot % 180)) return 1;
-    return Math.min(ui.stage.clientWidth / media.clientHeight, ui.stage.clientHeight / media.clientWidth, 1.6);
+    const [w, h] = fittedSize(media);
+    return Math.min(ui.stage.clientWidth / h, ui.stage.clientHeight / w, 1.6);
   }
 
   // Impede que a foto ampliada seja arrastada para fora da tela
@@ -1578,7 +2600,9 @@
     const media = zoomable();
     if (!media) return;
     const k = view.zoom * rotationFit(media);
-    let w = media.clientWidth * k, h = media.clientHeight * k;
+    let [w, h] = fittedSize(media);
+    w *= k;
+    h *= k;
     if (view.rot % 180) [w, h] = [h, w];
     const mx = Math.max(0, (w - ui.stage.clientWidth) / 2);
     const my = Math.max(0, (h - ui.stage.clientHeight) / 2);
@@ -1590,6 +2614,20 @@
     const media = zoomable();
     if (!media) return;
     media.style.transform = `translate(${view.panX}px, ${view.panY}px) rotate(${view.rot}deg) scale(${view.zoom * rotationFit(media)})`;
+    if (view.zoom > 1.05) loadOriginal(media);
+  }
+
+  // Ao ampliar, troca a versão reduzida pelo arquivo em tamanho maior, quando houver um
+  function loadOriginal(media) {
+    const it = current();
+    if (view.original || !it || it.src === 'local' || it.type !== 'image') return;
+    view.original = true;
+    NM.hires(it).then((url) => {
+      if (!url) return null;
+      const img = new Image();
+      img.src = url;
+      return img.decode().then(() => setMediaSrc(it, media, url));
+    }).catch(() => {});
   }
 
   // Muda o zoom mantendo parado o ponto (x, y) da tela (centro da pinça ou do toque duplo)
@@ -1643,19 +2681,25 @@
   const pts = new Map();
   let gest = null;
   let lastTap = { t: 0, x: 0, y: 0 };
+  let tapTimer = 0;
+  const DOUBLE_TAP_MS = 300;
+  const LONG_PRESS_MS = 500;
   const midpoint = () => {
     const [a, b] = [...pts.values()];
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
   };
-  const startPan = (p, moved = false) => ({ type: 'pan', x: p.x, y: p.y, lx: p.x, panX: view.panX, panY: view.panY, moved });
+  const startPan = (p, moved = false) => ({ type: 'pan', x: p.x, y: p.y, lx: p.x, panX: view.panX, panY: view.panY, moved, t: Date.now() });
 
   ui.stage.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.vplay')) return;
-    if (e.target.tagName === 'VIDEO' && e.clientY > ui.stage.getBoundingClientRect().bottom - 70) return; // controles do player
+    if (e.target.closest('.vplay') || e.button > 0) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { ui.stage.setPointerCapture(e.pointerId); } catch (err) { /* ponteiro já encerrado */ }
     if (pts.size === 1) {
       gest = startPan(pts.get(e.pointerId));
+    } else if (pts.size === 2 && gest && !zoomable()) {
+      gest.moved = true; // dois dedos em um vídeo não são um toque
     } else if (pts.size === 2 && zoomable()) {
+      clearTimeout(tapTimer);
       const m = midpoint();
       const r = ui.stage.getBoundingClientRect();
       // Ponto da foto sob o centro da pinça, em coordenadas sem zoom
@@ -1720,14 +2764,20 @@
       s.style.transform = '';
       if (gest.moved && Math.abs(dx) > 70) go1(dx < 0 ? 1 : -1);
     }
-    if (!gest.moved && e.type === 'pointerup' && zoomable()) {
-      const now = Date.now();
-      if (now - lastTap.t < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+    const now = Date.now();
+    if (!gest.moved && e.type === 'pointerup' && now - gest.t < LONG_PRESS_MS) {
+      if (!zoomable()) {
+        toggleChrome();
+      } else if (now - lastTap.t < DOUBLE_TAP_MS && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+        clearTimeout(tapTimer);
         zoomAt(view.zoom > 1 ? 1 : 2.5, e.clientX, e.clientY);
         renderViewerBar();
         lastTap.t = 0;
       } else {
+        // Só depois da janela do toque duplo dá para saber que foi um toque simples
         lastTap = { t: now, x: e.clientX, y: e.clientY };
+        clearTimeout(tapTimer);
+        tapTimer = setTimeout(toggleChrome, DOUBLE_TAP_MS);
       }
     }
     gest = null;
@@ -1737,6 +2787,14 @@
 
   $('#v-back').addEventListener('click', closeViewer);
   $('#v-rename').addEventListener('click', () => current() && renameItem(current()));
+  $('#v-info').addEventListener('click', () => current() && showDetails(current()));
+  $('#v-hide').addEventListener('click', async () => {
+    const it = current();
+    if (it && (await hideItems([it.id]))) {
+      view.dirty = true;
+      dropCurrent();
+    }
+  });
   const vFull = $('#v-full');
   vFull.hidden = IS_NATIVE || !document.documentElement.requestFullscreen;
   vFull.addEventListener('click', async () => {
@@ -1747,6 +2805,46 @@
       toast('Tela cheia indisponível', 'Este navegador não permite tela cheia aqui.', 'i-warning');
     }
   });
+
+  /* ---------- Detalhes ---------- */
+
+  // Sem dimensões no índice do sistema, usa as da mídia aberta (a capa do vídeo nativo não serve)
+  function mediaSize(it) {
+    if (it.w && it.h) return [it.w, it.h];
+    const m = $('.slide img:not(.poster), .slide video', ui.stage);
+    if (!m) return null;
+    const w = m.naturalWidth || m.videoWidth, h = m.naturalHeight || m.videoHeight;
+    return w && h ? [w, h] : null;
+  }
+
+  function showDetails(it) {
+    const dim = mediaSize(it);
+    const size = it.size || (it.blob && it.blob.size);
+    const body = el('dl', { class: 'details' });
+    const row = (label, value) => {
+      const dd = el('dd');
+      dd.textContent = value;
+      body.append(el('dt', {}, esc(label)), dd);
+      return dd;
+    };
+    row('Nome', displayName(it));
+    row('Tipo', { image: 'Foto', video: 'Vídeo', gif: 'GIF' }[it.type]);
+    row('Data', fmtDate(it.date));
+    row('Pasta', it.album);
+    if (it.path && it.src === 'device') row('Caminho', it.path);
+    row('Dimensões', dim ? `${dim[0]} × ${dim[1]} px` : 'Indisponível');
+    if (dim && it.type === 'image') row('Resolução', `${(dim[0] * dim[1] / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MP`);
+    if (it.type === 'video' && it.duration) row('Duração', fmtDuration(it.duration));
+    const sizeRow = row('Tamanho', size ? fmtSize(size) : 'Calculando…');
+    dialog({ title: 'Detalhes', icon: 'i-info', body, buttons: [{ label: 'OK', value: true, primary: true }] });
+    if (size) return;
+    // iOS: o tamanho é consultado só quando pedido
+    const job = it.src === 'device' && NM.details ? NM.details(it) : Promise.resolve({});
+    job.then((d) => {
+      if (d.size) it.size = d.size;
+      sizeRow.textContent = d.size ? fmtSize(d.size) : 'Indisponível';
+    }).catch(() => { sizeRow.textContent = 'Indisponível'; });
+  }
 
   /* ---------- Renomear ---------- */
 
@@ -1786,12 +2884,15 @@
   /* ======================= Editor de imagem ======================= */
 
   const RATIOS = [['free', 'Livre'], ['orig', 'Original'], [1, '1:1'], [4 / 3, '4:3'], [3 / 4, '3:4'], [16 / 9, '16:9'], [9 / 16, '9:16'], [3 / 2, '3:2'], [2 / 3, '2:3']];
-  const MAX_EDIT = 4096;   // maior lado carregado no editor (limite de memória do canvas)
+  const MAX_EDIT = 8192;   // maior lado carregado no editor
+  const MAX_EDIT_PIXELS = 50e6; // limite de memória do canvas
   const MAX_OUT = 8192;
-  const ed = { item: null, orig: null, src: null, crop: null, ratio: 'free', out: null, scale: 1, ox: 0, oy: 0 };
+  const ADJUSTS = [['b', 'Brilho'], ['c', 'Contraste'], ['s', 'Saturação']];
+  const ed = { item: null, orig: null, src: null, crop: null, ratio: 'free', out: null, scale: 1, ox: 0, oy: 0, adj: { b: 0, c: 0, s: 0 } };
   const eui = {
     root: $('#editor'), stage: $('#e-stage'), canvas: $('#e-canvas'), crop: $('#e-crop'),
-    ratios: $('#e-ratios'), size: $('#e-size'), meta: $('#e-meta'), save: $('#e-save')
+    ratios: $('#e-ratios'), size: $('#e-size'), meta: $('#e-meta'), save: $('#e-save'),
+    adjust: $('#e-adjust'), adjustPanel: $('#e-adjust-panel')
   };
 
   const loadImage = (url) => new Promise((resolve, reject) => {
@@ -1801,24 +2902,43 @@
     img.src = url;
   });
 
+  // Maior canvas que o aparelho aceita: quando passa do limite, ele fica em branco sem avisar
+  function editCanvas(img) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    let k = Math.min(1, MAX_EDIT / Math.max(W, H), Math.sqrt(MAX_EDIT_PIXELS / (W * H)));
+    for (;;) {
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(W * k));
+      c.height = Math.max(1, Math.round(H * k));
+      const g = c.getContext('2d');
+      if (g) {
+        g.fillRect(c.width - 1, c.height - 1, 1, 1);
+        if (g.getImageData(c.width - 1, c.height - 1, 1, 1).data[3]) {
+          g.clearRect(0, 0, c.width, c.height);
+          g.drawImage(img, 0, 0, c.width, c.height);
+          return { c, reduced: k < 1 };
+        }
+      }
+      if (k < 0.1) throw new Error('canvas');
+      k *= 0.7;
+    }
+  }
+
   async function openEditor(it) {
     stopSlideshow();
-    let url = fullSrc(it);
     try {
-      if (!url) url = await NM.loadFull(it);
-      const img = await loadImage(url);
-      const k = Math.min(1, MAX_EDIT / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(img.naturalWidth * k));
-      c.height = Math.max(1, Math.round(img.naturalHeight * k));
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      Object.assign(ed, { item: it, orig: c, src: c, crop: { x: 0, y: 0, w: c.width, h: c.height }, ratio: 'free', out: null });
+      const url = (it.src !== 'local' && await NM.hires(it)) || fullSrc(it) || await NM.loadFull(it);
+      const { c, reduced } = editCanvas(await loadImage(url));
+      Object.assign(ed, { item: it, orig: c, src: c, crop: { x: 0, y: 0, w: c.width, h: c.height }, ratio: 'free', out: null, adj: { b: 0, c: 0, s: 0 } });
+      if (reduced) toast('Imagem muito grande', `Editando em ${c.width} × ${c.height} px, o limite deste aparelho.`, 'i-info', 5000);
     } catch (e) {
       toast('Não foi possível editar', 'A imagem não pôde ser carregada.', 'i-warning');
       return;
     }
     eui.meta.textContent = displayName(it);
     eui.root.hidden = false;
+    toggleAdjust(false);
+    syncAdjust();
     renderRatios();
     layoutEditor();
   }
@@ -1827,6 +2947,63 @@
     eui.root.hidden = true;
     eui.canvas.width = eui.canvas.height = 0;
     ed.orig = ed.src = null;
+  }
+
+  /* ---------- Brilho, contraste e saturação ---------- */
+
+  const adjSliders = {};
+  ADJUSTS.forEach(([key, label]) => {
+    const input = el('input', { type: 'range', min: -100, max: 100, step: 1, value: 0, 'aria-label': label });
+    const value = el('output');
+    input.addEventListener('input', () => { ed.adj[key] = +input.value; syncAdjust(); });
+    const row = el('label', {}, `<span>${label}</span>`);
+    row.append(input, value);
+    adjSliders[key] = { input, value };
+    eui.adjustPanel.append(row);
+  });
+
+  // A prévia usa filtro de CSS; applyAdjust grava o mesmo resultado na cópia salva
+  function syncAdjust() {
+    const { b, c, s } = ed.adj;
+    ADJUSTS.forEach(([key]) => {
+      adjSliders[key].input.value = ed.adj[key];
+      adjSliders[key].value.textContent = (ed.adj[key] > 0 ? '+' : '') + ed.adj[key];
+    });
+    eui.canvas.style.filter = b || c || s ? `brightness(${1 + b / 100}) contrast(${1 + c / 100}) saturate(${1 + s / 100})` : '';
+  }
+
+  function toggleAdjust(open = eui.adjustPanel.hidden) {
+    eui.adjustPanel.hidden = !open;
+    eui.ratios.hidden = open;
+    eui.adjust.classList.toggle('on', open);
+    layoutEditor();
+  }
+
+  // Mesmas fórmulas e ordem dos filtros de CSS, em faixas para não pedir a imagem inteira de uma vez
+  function applyAdjust(canvas) {
+    const { b, c, s } = ed.adj;
+    if (!b && !c && !s) return;
+    const bf = 1 + b / 100, cf = 1 + c / 100, sf = 1 + s / 100;
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const lut = new Float32Array(256);
+    for (let i = 0; i < 256; i++) lut[i] = clamp01((clamp01(i / 255 * bf) - 0.5) * cf + 0.5);
+    const rr = 0.213 + 0.787 * sf, rg = 0.715 - 0.715 * sf, rb = 0.072 - 0.072 * sf;
+    const gr = 0.213 - 0.213 * sf, gg = 0.715 + 0.285 * sf, gb = 0.072 - 0.072 * sf;
+    const br = 0.213 - 0.213 * sf, bg = 0.715 - 0.715 * sf, bb = 0.072 + 0.928 * sf;
+    const g = canvas.getContext('2d');
+    const STRIP = 512;
+    for (let y = 0; y < canvas.height; y += STRIP) {
+      const h = Math.min(STRIP, canvas.height - y);
+      const img = g.getImageData(0, y, canvas.width, h);
+      const d = img.data; // Uint8ClampedArray: arredonda e limita sozinho
+      for (let i = 0; i < d.length; i += 4) {
+        const R = lut[d[i]], G = lut[d[i + 1]], B = lut[d[i + 2]];
+        d[i] = (rr * R + rg * G + rb * B) * 255;
+        d[i + 1] = (gr * R + gg * G + gb * B) * 255;
+        d[i + 2] = (br * R + bg * G + bb * B) * 255;
+      }
+      g.putImageData(img, 0, y);
+    }
   }
 
   const ratioValue = () => (ed.ratio === 'free' ? null : ed.ratio === 'orig' ? ed.src.width / ed.src.height : ed.ratio);
@@ -1951,6 +3128,22 @@
     layoutEditor();
   }
 
+  // Espelha a imagem e o recorte junto com ela
+  function flipEdit(horizontal) {
+    const s = ed.src;
+    const c = document.createElement('canvas');
+    c.width = s.width;
+    c.height = s.height;
+    const g = c.getContext('2d');
+    if (horizontal) { g.translate(c.width, 0); g.scale(-1, 1); }
+    else { g.translate(0, c.height); g.scale(1, -1); }
+    g.drawImage(s, 0, 0);
+    const k = ed.crop;
+    ed.crop = horizontal ? { ...k, x: s.width - k.x - k.w } : { ...k, y: s.height - k.y - k.h };
+    ed.src = c;
+    layoutEditor();
+  }
+
   async function resizeDialog() {
     const cur = outSize();
     const base = { w: Math.round(ed.crop.w), h: Math.round(ed.crop.h) };
@@ -2003,9 +3196,10 @@
       const g = c.getContext('2d');
       g.imageSmoothingQuality = 'high';
       g.drawImage(ed.src, ed.crop.x, ed.crop.y, ed.crop.w, ed.crop.h, 0, 0, o.w, o.h);
+      applyAdjust(c);
       const png = /png/i.test(it.mime || '') || /\.png$/i.test(it.name);
       const mime = png ? 'image/png' : 'image/jpeg';
-      const blob = await new Promise((r) => c.toBlob(r, mime, 0.92));
+      const blob = await new Promise((r) => c.toBlob(r, mime, 0.95));
       c.width = c.height = 0;
       if (!blob) {
         toast('Não foi possível salvar', 'A imagem ficou grande demais para este aparelho.', 'i-warning');
@@ -2033,41 +3227,75 @@
   $('#e-back').addEventListener('click', closeEditor);
   $('#e-save').addEventListener('click', saveEdit);
   $('#e-rotate').addEventListener('click', rotateEdit);
+  eui.adjust.addEventListener('click', () => toggleAdjust());
+  $('#e-flip-h').addEventListener('click', () => flipEdit(true));
+  $('#e-flip-v').addEventListener('click', () => flipEdit(false));
   $('#e-resize').addEventListener('click', resizeDialog);
   $('#e-reset').addEventListener('click', () => {
-    Object.assign(ed, { src: ed.orig, crop: { x: 0, y: 0, w: ed.orig.width, h: ed.orig.height }, ratio: 'free', out: null });
+    Object.assign(ed, { src: ed.orig, crop: { x: 0, y: 0, w: ed.orig.width, h: ed.orig.height }, ratio: 'free', out: null, adj: { b: 0, c: 0, s: 0 } });
+    syncAdjust();
     renderRatios();
     layoutEditor();
   });
-  window.addEventListener('resize', () => { layoutEditor(); clampPan(); applyTransform(); });
 
-  /* ======================= Tela cheia e orientação ======================= */
+  // Girar a tela: a grade continua na mesma foto e a foto aberta continua enquadrada.
+  // Só a largura conta: o teclado e as barras do sistema mudam apenas a altura.
+  let gridAnchor = null;
+  let anchorTimer = 0;
+  let lastWidth = window.innerWidth;
 
-  function lockPortrait() {
-    try {
-      const o = screen.orientation;
-      if (o && o.lock) o.lock('portrait-primary').catch(() => {});
-    } catch (e) { /* não suportado */ }
+  function captureAnchor() {
+    if (!ui.viewer.hidden || !eui.root.hidden) return;
+    if (!ui.content.scrollTop) { gridAnchor = null; return; }
+    const r = ui.content.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 8);
+    const t = hit && hit.closest('.tile');
+    if (t) gridAnchor = t;
   }
+  ui.content.addEventListener('scroll', () => {
+    clearTimeout(anchorTimer);
+    anchorTimer = setTimeout(captureAnchor, 120);
+  }, { passive: true });
+
+  window.addEventListener('resize', () => {
+    if (window.innerWidth !== lastWidth) {
+      lastWidth = window.innerWidth;
+      syncCols();
+      if (!ui.viewer.hidden) syncSystemBars(); // o sistema refaz a aparência ao girar
+      if (gridAnchor && gridAnchor.isConnected) {
+        ui.content.scrollTop += gridAnchor.getBoundingClientRect().top - ui.content.getBoundingClientRect().top - 4;
+      }
+    }
+    layoutEditor();
+    clampPan();
+    applyTransform();
+  });
+
+  /* ======================= Tela cheia ======================= */
 
   async function enterFullscreen() {
     await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-    lockPortrait();
   }
 
   /* ======================= Voltar (Android) / Esc ======================= */
 
   function handleBack() {
     if (!ui.modal.hidden) { state.modalCancel && state.modalCancel(); return true; }
+    if (!lui.root.hidden) {
+      if (!lockJob || !lockJob.cancelable) return false;
+      lockJob.finish(false);
+      return true;
+    }
     if (!ui.startMenu.hidden) { closeStart(); return true; }
     if (!eui.root.hidden) { closeEditor(); return true; }
     if (!ui.viewer.hidden) { IS_NATIVE ? hideViewer() : closeViewer(); return true; }
-    if (state.selecting) {
+    if (state.selecting && !state.pick) {
       const back = state.pickFor;
       exitSelection();
-      if (back) go(`#/albuns/p/${encodeURIComponent(back)}`);
+      if (back) go(hrefOf(back));
       return true;
     }
+    if (state.search.open) { closeSearch(); return true; }
     if (state.route.album || state.route.folder) { goUp(); return true; }
     if (IS_NATIVE && state.route.tab !== 'geral') { go('#/geral'); return true; }
     return false;
@@ -2078,23 +3306,36 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { handleBack(); return; }
     if (!ui.modal.hidden || ui.viewer.hidden || !eui.root.hidden) return;
+    if (e.target.closest('input')) return; // as setas ajustam a barra de progresso e o volume
     if (e.key === 'ArrowRight') go1(1);
     else if (e.key === 'ArrowLeft') go1(-1);
+    else if ((e.key === ' ' || e.key === 'Enter') && !e.target.closest('button')) {
+      e.preventDefault();
+      const v = webVideo();
+      if (v && e.key === ' ') togglePlay(v);
+      else toggleChrome();
+    }
   });
 
   /* ======================= Diálogos e notificações ======================= */
 
   // Caixa de diálogo genérica; resolve com o valor do botão (ou null ao cancelar)
   function dialog({ title, icon: ico = 'i-info', message = '', detail = '', body = null, buttons }) {
+    stopSlideshow(); // senão a foto avança e a resposta vale para outro item
     let resolve;
     const promise = new Promise((r) => (resolve = r));
+    const opener = document.activeElement;
+    const behind = ['#window', '#taskbar', '#start-menu', '#viewer', '#editor', '#lock'].map((s) => $(s)).filter(Boolean);
     const close = (v) => {
       if (ui.modal.hidden) return;
       ui.modal.hidden = true;
       ui.modal.innerHTML = '';
       state.modalCancel = null;
+      behind.forEach((n) => { n.inert = false; });
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
       resolve(v);
     };
+    behind.forEach((n) => { n.inert = true; });
     ui.modal.innerHTML = '';
     const dlg = el('div', { class: 'dialog', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title }, `
       <div class="dialog-title"><img src="assets/icon-64.png" alt="">${esc(title)}</div>
@@ -2166,11 +3407,21 @@
         if (f) go(`#/albuns/p/${encodeURIComponent(f.id)}`);
       },
       samples: loadSamples,
-      theme: toggleTheme,
+      hidden: () => go('#/ocultos'),
+      manage: () => NM.openManageMedia(),
+      lock: lockSettings,
+      'lock-now': lockEverything,
+      theme: chooseTheme,
       about: showAbout
     };
     actions[b.dataset.action] && actions[b.dataset.action]();
   });
+
+  // Android 12+: atalho para dispensar a confirmação do sistema a cada mover ou excluir
+  function syncManageItem() {
+    $('#start-manage').hidden = !(IS_NATIVE && NM.manageSupported && !NM.canManage);
+    $('#start-lock-now').hidden = !state.lock.configured;
+  }
 
   function showAbout() {
     const body = el('div', { class: 'about' }, `
@@ -2179,9 +3430,9 @@
         : 'Galeria de fotos, vídeos e GIFs inspirada no Windows XP, Vista e 7. Seus arquivos ficam salvos apenas neste dispositivo.'}</p>
       <div class="about-oss">
         <b>Código aberto</b>
-        <span>Todo o código do FoldAero é público. Qualquer pessoa pode conferir que o app não envia suas fotos e vídeos para lugar nenhum: tudo fica no seu aparelho.</span>
+        <span>Todo o código do FoldAero é público. Qualquer pessoa pode conferir que o app só envia uma foto ou vídeo quando você pede para compartilhar. Fora isso, tudo fica no seu aparelho.${IS_NATIVE ? ' A permissão de localização de mídia serve só para manter o arquivo original intacto: o app não lê nem mostra esse dado.' : ''}</span>
       </div>
-      <a class="btn github" href="${GITHUB_URL}" target="_blank" rel="noopener">${icon('i-github')}PedroPaulo00 no GitHub</a>`);
+      <a class="btn github" href="${GITHUB_URL}" target="_blank" rel="noopener">${icon('i-github')}Código-fonte no GitHub</a>`);
     dialog({
       title: 'Sobre o FoldAero',
       icon: 'i-info',
@@ -2192,13 +3443,28 @@
     });
   }
 
-  function toggleTheme() {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    store.set('dv-theme', next);
-    $('meta[name="theme-color"]').setAttribute('content', next === 'dark' ? '#000000' : '#1c6fb8');
+  function paintThemeBar() {
+    const t = THEMES.find((x) => x.id === document.documentElement.dataset.theme) || THEMES[0];
+    $('meta[name="theme-color"]').setAttribute('content', t.bar);
   }
-  $('#btn-theme').addEventListener('click', toggleTheme);
+
+  function chooseTheme() {
+    const now = document.documentElement.dataset.theme;
+    const list = el('div', { class: 'pick-list' });
+    const d = dialog({ title: 'Tema', icon: 'i-palette', message: 'Escolha o tema do app:', body: list, buttons: [{ label: 'Cancelar', value: null }] });
+    THEMES.forEach((t) => {
+      list.append(el('button', {
+        class: 'pick-item',
+        onclick: () => {
+          document.documentElement.dataset.theme = t.id;
+          store.set('dv-theme', t.id);
+          paintThemeBar();
+          d.close(t.id);
+        }
+      }, `<span class="swatch" style="background:${t.dot}"></span><span>${t.label}</span>${t.id === now ? '<small>Atual</small>' : ''}`));
+    });
+  }
+  $('#btn-theme').addEventListener('click', chooseTheme);
 
   ui.back.addEventListener('click', goUp);
 
@@ -2224,11 +3490,360 @@
   };
   tick();
 
+  /* ======================= Escolher para outro app ======================= */
+
+  function enterPick() {
+    document.documentElement.classList.add('picking');
+    document.documentElement.classList.toggle('pick-single', !state.pick.multiple);
+    state.selecting = true;
+  }
+
+  // A abertura sai assim que o app está pronto, sem esperar nenhuma animação
+  function hideBoot() {
+    const boot = $('#boot');
+    if (!boot) return;
+    document.documentElement.dataset.ready = '1';
+    document.documentElement.classList.remove('booting');
+    boot.classList.add('done');
+    setTimeout(() => boot.remove(), 200);
+  }
+
+  function finishPick(list) {
+    NM.finishPick(list.filter(Boolean));
+  }
+
+  /* ======================= Bloqueio ======================= */
+
+  const lui = {
+    root: $('#lock'), title: $('#lock-title'), msg: $('#lock-msg'), dots: $('#lock-dots'), pass: $('#lock-pass'), pad: $('#lock-pad'),
+    ok: $('#lock-ok'), bio: $('#lock-bio'), forgot: $('#lock-forgot'), cancel: $('#lock-cancel'), cover: $('#lock-cover')
+  };
+  const MAX_PIN = 12;
+  let lockJob = null, lockEntry = '', lockTimer = null;
+
+  async function refreshLock() {
+    if (!IS_NATIVE) return;
+    state.lock = await NM.lock.status();
+    changed();
+    syncManageItem();
+  }
+
+  const routeHash = (r) => (r.folder ? `#/albuns/p/${encodeURIComponent(r.folder)}` : r.album ? `#/albuns/a/${encodeURIComponent(r.album)}` : `#/${r.tab}`);
+
+  function lockedRoute(r) {
+    if (r.tab === 'ocultos') return state.lock.hiddenLock && state.lock.foldersLocked;
+    const f = r.folder && folderById(r.folder);
+    return lockedAlbum(r.album || (f && f.name));
+  }
+
+  function paintEntry() {
+    lui.dots.textContent = '●'.repeat(lockEntry.length);
+  }
+
+  function waitLock(ms) {
+    clearInterval(lockTimer);
+    const until = Date.now() + ms;
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      lui.root.classList.toggle('waiting', left > 0);
+      lui.msg.textContent = left > 0 ? `Muitas tentativas. Tente de novo em ${left} s.` : '';
+      if (left <= 0) clearInterval(lockTimer);
+    };
+    tick();
+    lockTimer = setInterval(tick, 1000);
+  }
+
+  // Resolve true ao liberar. scope: 'app', 'folders' ou 'all'
+  function askUnlock({ scope, title = 'FoldAero bloqueado', cancelable = true }) {
+    if (lockJob) return lockJob.promise;
+    let resolve;
+    const promise = new Promise((r) => (resolve = r));
+    hideBoot();
+    lockJob = {
+      promise, scope, cancelable,
+      finish(ok) {
+        clearInterval(lockTimer);
+        lui.root.classList.remove('waiting');
+        lui.root.hidden = true;
+        lockEntry = '';
+        lui.pass.value = '';
+        lockJob = null;
+        resolve(ok);
+      }
+    };
+    const pin = state.lock.kind !== 'password';
+    lui.title.textContent = title;
+    lui.msg.textContent = '';
+    lui.root.classList.toggle('lock-pin', pin);
+    lui.cancel.hidden = !cancelable;
+    lui.bio.hidden = !(state.lock.biometricEnabled && state.lock.biometricAvailable);
+    paintEntry();
+    lui.root.hidden = false;
+    closeStart();
+    if (state.lock.retryAfter > 0) waitLock(state.lock.retryAfter);
+    if (!pin) lui.pass.focus();
+    if (!lui.bio.hidden) tryBiometric();
+    return promise;
+  }
+
+  async function lockOpened() {
+    const job = lockJob;
+    await refreshLock();
+    await loadHidden().catch(() => {});
+    if (job) job.finish(true);
+    if (!state.loading) render({ keepScroll: true });
+  }
+
+  async function tryBiometric() {
+    const job = lockJob;
+    if (!job) return;
+    const ok = await NM.lock.biometric(job.scope).catch(() => false);
+    if (ok && lockJob === job) await lockOpened();
+  }
+
+  async function submitLock() {
+    const job = lockJob;
+    const secret = state.lock.kind === 'password' ? lui.pass.value : lockEntry;
+    if (!job || !secret || job.busy) return;
+    // A verificação é lenta de propósito, para dificultar tentativas em série
+    job.busy = true;
+    lui.root.classList.add('waiting');
+    lui.msg.textContent = 'Verificando…';
+    let r;
+    try {
+      r = await NM.lock.verify(secret, job.scope);
+    } catch (e) {
+      lui.msg.textContent = 'Não foi possível verificar. Tente de novo.';
+      lui.root.classList.remove('waiting');
+      job.busy = false;
+      return;
+    }
+    job.busy = false;
+    lui.root.classList.remove('waiting');
+    lui.msg.textContent = '';
+    lockEntry = '';
+    lui.pass.value = '';
+    paintEntry();
+    if (r.ok) return lockOpened();
+    if (r.retryAfter > 0) waitLock(r.retryAfter);
+    else lui.msg.textContent = state.lock.kind === 'password' ? 'Senha incorreta.' : 'PIN incorreto.';
+  }
+
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'apagar', '0', 'ok'].forEach((key) => {
+    const label = key === 'apagar' ? '⌫' : key === 'ok' ? 'OK' : key;
+    lui.pad.append(el('button', {
+      class: 'lock-key' + (key === 'ok' ? ' ok' : ''), type: 'button', 'aria-label': { ok: 'Confirmar', back: 'Apagar', del: 'Apagar' }[key] || key,
+      onclick: () => {
+        if (key === 'ok') return submitLock();
+        lui.msg.textContent = '';
+        if (key === 'apagar') lockEntry = lockEntry.slice(0, -1);
+        else if (lockEntry.length < MAX_PIN) lockEntry += key;
+        paintEntry();
+      }
+    }, label));
+  });
+  lui.ok.addEventListener('click', submitLock);
+  lui.pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitLock(); });
+  lui.bio.addEventListener('click', tryBiometric);
+  lui.cancel.addEventListener('click', () => lockJob && lockJob.finish(false));
+  lui.forgot.addEventListener('click', () => {
+    const bio = state.lock.biometricEnabled && state.lock.biometricAvailable;
+    dialog({
+      title: 'Esqueci o PIN ou a senha',
+      icon: 'i-lock',
+      message: bio ? 'Entre com a biometria e troque o PIN ou a senha em "Bloqueio", no Menu Iniciar.' : 'Sem biometria ativa, não há como recuperar: o FoldAero não tem servidor nem guarda uma cópia.',
+      detail: bio ? '' : 'As fotos da galeria continuam no aparelho e abrem em outros apps. Reinstalar o FoldAero remove o bloqueio, mas apaga a Pasta oculta.',
+      buttons: [{ label: 'OK', value: true, primary: true }]
+    });
+  });
+
+  // Quem já entrou nesta sessão não precisa digitar de novo
+  async function confirmLock() {
+    await refreshLock();
+    if (!state.lock.appLocked && !state.lock.foldersLocked) return true;
+    return askUnlock({ scope: 'all', title: 'Confirme para continuar' });
+  }
+
+  async function setFolderLocks(folders) {
+    state.lock = await NM.lock.configure({ folders });
+    changed();
+  }
+
+  async function setupLock({ changing = false } = {}) {
+    let kind = changing && state.lock.kind === 'password' ? 'password' : 'pin';
+    const first = el('input', { class: 'textbox', type: 'password', autocomplete: 'off', 'aria-label': 'Novo PIN ou senha' });
+    const second = el('input', { class: 'textbox', type: 'password', autocomplete: 'off', 'aria-label': 'Repita' });
+    second.placeholder = 'Repita';
+    const pinChip = el('button', { class: 'chip', type: 'button' }, 'PIN');
+    const passChip = el('button', { class: 'chip', type: 'button' }, 'Senha');
+    const sync = () => {
+      pinChip.classList.toggle('on', kind === 'pin');
+      passChip.classList.toggle('on', kind === 'password');
+      first.placeholder = kind === 'pin' ? 'PIN: de 4 a 12 números' : 'Senha: 6 caracteres ou mais';
+      [first, second].forEach((i) => i.setAttribute('inputmode', kind === 'pin' ? 'numeric' : 'text'));
+    };
+    pinChip.addEventListener('click', () => { kind = 'pin'; sync(); });
+    passChip.addEventListener('click', () => { kind = 'password'; sync(); });
+    sync();
+    const body = el('div', { class: 'lock-setup' });
+    const chips = el('div', { class: 'pct-row' });
+    chips.append(pinChip, passChip);
+    body.append(chips, first, second);
+    const d = dialog({
+      title: changing ? 'Trocar PIN ou senha' : 'Criar bloqueio',
+      icon: 'i-lock',
+      message: changing ? 'Escolha o novo PIN ou a nova senha:' : 'Escolha um PIN ou uma senha:',
+      detail: 'Guarde bem: não há recuperação por e-mail. Se você esquecer e não tiver biometria ativa, os itens protegidos ficam inacessíveis, e reinstalar o app apaga a Pasta oculta.',
+      body,
+      buttons: [{ label: changing ? 'Trocar' : 'Criar', value: 'ok', primary: true }, { label: 'Cancelar', value: null }]
+    });
+    if ((await d.promise) !== 'ok') return false;
+    const secret = first.value;
+    const valid = kind === 'pin' ? /^\d{4,12}$/.test(secret) : secret.length >= 6;
+    if (!valid || secret !== second.value) {
+      toast(valid ? 'Não confere' : 'Muito curto', valid ? 'Os dois campos precisam ser iguais.' : (kind === 'pin' ? 'Use de 4 a 12 números.' : 'Use 6 caracteres ou mais.'), 'i-warning');
+      return false;
+    }
+    toast(changing ? 'Trocando…' : 'Criando o bloqueio…', 'Só um instante.', 'i-lock', 0);
+    try {
+      state.lock = await NM.lock.create(secret, kind);
+    } catch (e) {
+      toast('Não foi possível criar', 'O aparelho não aceitou gravar o bloqueio.', 'i-warning');
+      return false;
+    }
+    toast(changing ? 'Trocado' : 'Bloqueio criado', kind === 'pin' ? 'Use o novo PIN da próxima vez.' : 'Use a nova senha da próxima vez.', 'i-lock');
+    changed();
+    syncManageItem();
+    if (state.lock.biometricAvailable && !state.lock.biometricEnabled) {
+      const use = await confirmBox({
+        title: 'Biometria',
+        icon: 'i-lock',
+        message: 'Usar digital ou rosto para desbloquear?',
+        detail: 'É a única forma de entrar se você esquecer o PIN ou a senha.',
+        ok: 'Usar',
+        cancel: 'Agora não'
+      });
+      if (use && (await NM.lock.biometric('all').catch(() => false))) state.lock = await NM.lock.configure({ biometric: true });
+    }
+    return true;
+  }
+
+  async function lockSettings() {
+    await refreshLock();
+    if (!state.lock.configured) {
+      if (!(await setupLock())) return;
+    } else if (!(await confirmLock())) return;
+    const body = el('div', { class: 'lock-settings' });
+    const option = (label, name, value) => {
+      const row = el('label', { class: 'check-row' }, `<input type="checkbox">${esc(label)}`);
+      const input = $('input', row);
+      input.checked = value;
+      input.addEventListener('change', async () => {
+        if (name === 'biometric' && input.checked && !(await NM.lock.biometric('all').catch(() => false))) {
+          input.checked = false;
+          return;
+        }
+        state.lock = await NM.lock.configure({ [name]: input.checked });
+        changed();
+      });
+      body.append(row);
+    };
+    option('Pedir ao abrir o app', 'appLock', state.lock.appLock);
+    option('Bloquear a Pasta oculta', 'hiddenLock', state.lock.hiddenLock);
+    if (state.lock.biometricAvailable) option('Desbloquear com digital ou rosto', 'biometric', state.lock.biometricEnabled);
+    const count = state.lock.folders.length;
+    body.append(el('p', { class: 'lock-note' }, count ? `${plural(count, 'pasta bloqueada', 'pastas bloqueadas')}. Para mudar, abra a pasta e toque no cadeado.` : 'Para bloquear uma pasta, abra-a e toque no cadeado.'));
+    const d = dialog({
+      title: 'Bloqueio',
+      icon: 'i-lock',
+      body,
+      buttons: [{ label: 'OK', value: null, primary: true }, { label: 'Trocar', value: 'change' }, { label: 'Remover', value: 'remove' }]
+    });
+    const action = await d.promise;
+    if (action === 'change') await setupLock({ changing: true });
+    if (action === 'remove') {
+      const ok = await confirmBox({
+        title: 'Remover bloqueio',
+        icon: 'i-warning',
+        message: 'Remover o PIN ou a senha?',
+        detail: 'O app, as pastas e a Pasta oculta deixam de pedir desbloqueio.',
+        ok: 'Remover',
+        cancel: 'Cancelar'
+      });
+      if (ok) {
+        state.lock = await NM.lock.remove();
+        changed();
+        syncManageItem();
+        toast('Bloqueio removido', 'Nada mais pede PIN ou senha.', 'i-unlock');
+      }
+    }
+    await loadHidden().catch(() => {});
+    render({ keepScroll: true });
+  }
+
+  async function toggleFolderLock(name) {
+    if (!state.lock.configured && !(await setupLock())) return;
+    if (!(await confirmLock())) return;
+    const on = state.lock.folders.includes(name);
+    await setFolderLocks(on ? state.lock.folders.filter((n) => n !== name) : [...state.lock.folders, name]);
+    if (on) {
+      renderCommandbar();
+      toast('Pasta desbloqueada', `"${name}" não pede mais PIN ou senha.`, 'i-unlock');
+      return;
+    }
+    await NM.lock.now('folders');
+    await syncLockState();
+    toast('Pasta bloqueada', `"${name}" some da galeria até ser desbloqueada. Outros apps ainda podem ver os arquivos.`, 'i-lock', 5000);
+  }
+
+  async function toggleHiddenLock() {
+    if (!state.lock.configured && !(await setupLock())) return;
+    if (!(await confirmLock())) return;
+    const on = !state.lock.hiddenLock;
+    state.lock = await NM.lock.configure({ hiddenLock: on });
+    changed();
+    if (!on) {
+      renderCommandbar();
+      toast('Pasta desbloqueada', 'A Pasta oculta não pede mais PIN ou senha.', 'i-unlock');
+      return;
+    }
+    await NM.lock.now('folders');
+    await syncLockState();
+    toast('Pasta bloqueada', 'A Pasta oculta agora pede PIN ou senha.', 'i-lock');
+  }
+
+  async function lockEverything() {
+    await NM.lock.now('all');
+    await syncLockState();
+    if (!state.lock.appLocked) toast('Bloqueado', 'As pastas protegidas estão trancadas.', 'i-lock');
+  }
+
+  // Aplica o estado do bloqueio guardado no plugin (ao voltar para o app ou ao trancar)
+  async function syncLockState() {
+    if (!IS_NATIVE || !state.lock.configured) return;
+    const before = state.lock;
+    await refreshLock();
+    if (!before.foldersLocked && state.lock.foldersLocked) {
+      await loadHidden().catch(() => {});
+      if (!ui.viewer.hidden && (view.hiddenView || view.list.some((i) => lockedAlbum(i.album)))) hideViewer();
+      if (lockedRoute(state.route)) go(state.route.tab === 'ocultos' ? '#/geral' : '#/albuns');
+      else render({ keepScroll: true });
+    }
+    if (!state.lock.appLocked) return;
+    if (lockJob && lockJob.scope !== 'app') lockJob.finish(false);
+    if (!ui.modal.hidden && state.modalCancel) state.modalCancel();
+    if (!eui.root.hidden) closeEditor();
+    askUnlock({ scope: 'app', cancelable: !!state.pick }).then((ok) => {
+      if (ok) rescan();
+      else if (state.pick) finishPick([]);
+    });
+  }
+
   /* ======================= Inicialização ======================= */
 
   async function init() {
-    document.documentElement.style.setProperty('--cols', state.cols);
-    $('meta[name="theme-color"]').setAttribute('content', document.documentElement.dataset.theme === 'dark' ? '#000000' : '#1c6fb8');
+    syncCols();
+    paintThemeBar();
     if (!location.hash) history.replaceState(null, '', '#/geral');
     state.route = parseRoute();
     render();
@@ -2246,13 +3861,14 @@
     if (IS_NATIVE) {
       try {
         await NM.init();
-        state.access = await NM.status();
-        // Primeira abertura: já pede o acesso às fotos
-        if (state.access !== 'granted' && state.access !== 'limited' && !store.get('dv-asked')) {
-          store.set('dv-asked', '1');
-          state.askedAccess = true;
-          state.access = await NM.request();
+        state.pick = NM.pick;
+        if (state.pick) enterPick();
+        await refreshLock();
+        if (state.lock.appLocked && !(await askUnlock({ scope: 'app', cancelable: !!state.pick }))) {
+          finishPick([]);
+          return;
         }
+        state.access = await NM.status();
         if (state.access === 'granted' || state.access === 'limited') {
           // Fase 1: só as mídias mais recentes, para a primeira tela aparecer logo
           const [first] = await Promise.all([NM.list(FIRST_PAGE), dbJob]);
@@ -2265,31 +3881,58 @@
       }
     }
     await dbJob;
+    if (IS_NATIVE) await loadHidden().catch(() => {});
     state.loading = false;
     state.forceRoute = true;
     onRoute();
+    hideBoot();
+    if (IS_NATIVE && !state.pick) {
+      NM.onOpenIntent(openFromIntent);
+      await openFromIntent();
+    }
+    // Sem await: abandonar um diálogo (do app ou do sistema) não pode travar a inicialização
+    if (IS_NATIVE) firstRun().catch(() => {});
 
+    let complete = true;
     if (rest) {
       try {
         const full = await rest;
         applyDevice(full.items, true);
         render({ keepScroll: true });
       } catch (e) {
+        complete = false;
         toast('Falha ao ler a galeria', 'Parte das mídias não pôde ser carregada.', 'i-warning', 5000);
       }
     }
+    // Sem interromper quem só veio ver um arquivo de outro app
+    if (complete && !view.fromIntent && !state.pick) {
+      await migrateFolders().catch(() => {});
+      await migrateTrash().catch(() => {});
+      await cleanRemovedFolders().catch(() => {});
+    }
     const v = state.version;
-    await purgeExpired().catch(() => {});
+    if (!state.pick) await purgeExpired().catch(() => {});
     if (state.version !== v) render({ keepScroll: true });
-
-    // O bloqueio de orientação só é aceito após um gesto do usuário (ou em PWA instalado)
-    lockPortrait();
-    document.addEventListener('pointerdown', lockPortrait, { once: true });
 
     if (!IS_NATIVE && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
   }
 
-  init();
+  // Erro depois de aberto: avisa sem derrubar o que está na tela
+  let lastErrorToast = 0;
+  const reportError = (e) => {
+    if (e && e.name === 'AbortError') return;
+    if (!document.documentElement.dataset.ready || Date.now() - lastErrorToast < 10000) return;
+    lastErrorToast = Date.now();
+    toast('Algo deu errado', 'Se algo parecer estranho, feche e abra o app de novo. Seus arquivos não foram alterados.', 'i-warning', 5000);
+  };
+  window.addEventListener('error', (e) => reportError(e.error));
+  window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
+
+  window.FoldAeroStarted = true;
+  init().catch((e) => {
+    if (document.documentElement.dataset.ready) reportError(e);
+    else window.FoldAeroCrash(e && e.message);
+  });
 })();

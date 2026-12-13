@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="360dp" android:height="96dp" android:viewportWidth="360" android:viewportHeight="96">
+    <path android:fillColor="?attr/dvCurve" android:pathData="M0,60C44,60 56,36 98,36L262,36C304,36 316,60 360,60L360,96L0,96Z" />
+    <path android:strokeColor="?attr/dvPillEdge" android:strokeWidth="0.6" android:pathData="M0,60C44,60 56,36 98,36L262,36C304,36 316,60 360,60" />
+</vector>

@@ -1,5 +1,7 @@
 package com.dreamview.media;
 
+import android.app.Activity;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -24,5 +26,15 @@ class DreamWebViewClient extends BridgeWebViewClient {
             if (response != null) return response;
         }
         return super.shouldInterceptRequest(view, request);
+    }
+
+    /** O processo da WebView caiu (falta de memória, por exemplo): reabre a tela em vez de encerrar o app. */
+    @Override
+    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+        super.onRenderProcessGone(view, detail);
+        Activity activity = plugin.getActivity();
+        if (activity == null) return false;
+        activity.runOnUiThread(activity::recreate);
+        return true;
     }
 }

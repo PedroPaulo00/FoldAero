@@ -51,6 +51,8 @@
     <string msgid="6107532579223922871" name="call_notification_incoming_text">"ສາຍໂທເຂົ້າ"</string>
     <string msgid="8623827134497363134" name="call_notification_ongoing_text">"ສາຍໂທອອກ"</string>
     <string msgid="59049573811482460" name="call_notification_screening_text">"ກຳລັງກວດສອບສາຍໂທເຂົ້າ"</string>
+    <string msgid="5912733858573823945" name="confirm_device_credential_password">"ໃຊ້ລະຫັດຜ່ານ"</string>
+    <string msgid="4776854077120974966" name="default_error_msg">"ຄວາມຜິດພາດທີ່ບໍ່ຮູ້ຈັກ"</string>
     <string name="exo_controls_cc_disabled_description">ເປີດການນຳໃຊ້ຄຳແປ</string>
     <string name="exo_controls_cc_enabled_description">ປິດການນຳໃຊ້ຄຳແປ</string>
     <string name="exo_controls_fastforward_description">ເລື່ອນໄປໜ້າ</string>
@@ -101,6 +103,16 @@
     <string name="exo_track_surround_7_point_1">ສຽງຮອບທິດທາງ 7.1</string>
     <string name="exo_track_unknown">ບໍ່ຮູ້ຈັກ</string>
     <string name="exo_track_unknown_name">ບໍ່ຮູ້ຈັກ (%1$s)</string>
+    <string msgid="1072308044213194243" name="fingerprint_dialog_touch_sensor">"ແຕະເຊັນເຊີລາຍນິ້ວມື"</string>
+    <string msgid="8216738333501875566" name="fingerprint_error_hw_not_available">"ບໍ່​ມີ​ຮາດ​ແວລາຍ​ນີ້ວ​ມື​ທີ່ສາມາດໃຊ້ໄດ້."</string>
+    <string msgid="6306988885793029438" name="fingerprint_error_hw_not_present">"ອຸປະກອນນີ້ບໍ່ມີເຊັນເຊີລາຍນິ້ວມື"</string>
+    <string msgid="7291787166416782245" name="fingerprint_error_lockout">"ມີຄວາມພະຍາຍາມຫຼາຍເທື່ອເກີນໄປ. ກະລຸນາລອງໃໝ່ໃນພາຍຫຼັງ."</string>
+    <string msgid="7520712796891883488" name="fingerprint_error_no_fingerprints">"ບໍ່ມີການລົງທະບຽນລາຍນິ້ວມື."</string>
+    <string msgid="7627716295344353987" name="fingerprint_error_user_canceled">"ຜູ້ໃຊ້ໄດ້ຍົກເລີກຄຳສັ່ງລາຍນິ້ວມືແລ້ວ."</string>
+    <string msgid="3873359464293253009" name="fingerprint_not_recognized">"ບໍ່ຮັບຮູ້"</string>
+    <string msgid="3791785319221634505" name="generic_error_no_device_credential">"ບໍ່ໄດ້ຕັ້ງ PIN, ຮູບແບບປົດລັອກ ຫຼື ລະຫັດຜ່ານ."</string>
+    <string msgid="1807436368654974044" name="generic_error_no_keyguard">"ອຸປະກອນນີ້ບໍ່ຮອງຮັບ PIN, ຮູບແບບ ຫຼື ລະຫັດຜ່ານ."</string>
+    <string msgid="7309881387583143581" name="generic_error_user_canceled">"ຜູ້ໃຊ້ຍົກເລີກການພິສູດຢືນຢັນແລ້ວ."</string>
     <string msgid="6264217191555673260" name="search_menu_title">"ຊອກຫາ"</string>
     <string msgid="6277540029070332960" name="status_bar_notification_info_overflow">"999+"</string>
 </resources>

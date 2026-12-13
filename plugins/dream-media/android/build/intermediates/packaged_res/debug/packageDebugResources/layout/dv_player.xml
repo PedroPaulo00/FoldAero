@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Player do dreamview.exe: vídeo + barras de vidro no estilo do Windows Media Player -->
+<!-- Player do FoldAero: releitura do player clássico do Windows. Vídeo em tela cheia; as barras ficam
+     sobre ele e só aparecem com um toque. PlayerActivity.applyLayout adapta a barra inferior à orientação. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/dv_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:clipChildren="false">
 
     <androidx.media3.ui.PlayerView
         android:id="@+id/dv_video"
@@ -15,7 +17,9 @@
     <View
         android:id="@+id/dv_touch"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:contentDescription="@string/dv_toggle_controls"
+        android:focusable="true" />
 
     <ImageButton
         android:id="@+id/dv_center"
@@ -23,7 +27,7 @@
         android:layout_height="92dp"
         android:layout_gravity="center"
         android:background="@drawable/dv_orb_big"
-        android:contentDescription="Reproduzir"
+        android:contentDescription="@string/dv_play"
         android:elevation="6dp"
         android:paddingStart="6dp"
         android:scaleType="center"
@@ -36,60 +40,93 @@
         android:layout_width="56dp"
         android:layout_height="56dp"
         android:layout_gravity="center"
-        android:indeterminateTint="#8FD2FF"
+        android:indeterminateTint="?attr/dvFillB"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/dv_notice"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp"
+        android:background="@drawable/dv_balloon"
+        android:elevation="8dp"
+        android:paddingStart="14dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="10dp"
+        android:textColor="#1B1B1B"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <!-- clickable: um toque na barra não atravessa e esconde os controles. Não é um controle:
+         fica fora da acessibilidade, e os botões dentro dela continuam acessíveis. -->
     <LinearLayout
         android:id="@+id/dv_top"
         android:layout_width="match_parent"
-        android:layout_height="58dp"
+        android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="@drawable/dv_glass_top"
+        android:background="@drawable/dv_wmp_top"
+        android:clickable="true"
+        android:focusable="false"
         android:gravity="center_vertical"
+        android:importantForAccessibility="no"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:minHeight="44dp"
         android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingEnd="14dp">
+        android:visibility="gone"
+        tools:ignore="KeyboardInaccessibleWidget">
 
         <ImageButton
             android:id="@+id/dv_back"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/dv_orb_small"
-            android:contentDescription="Voltar"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/dv_back_bg"
+            android:contentDescription="@string/dv_back"
             android:elevation="3dp"
             android:scaleType="center"
             android:src="@drawable/dv_ic_back" />
 
+        <!-- Nome do vídeo na aba de vidro azul -->
         <TextView
             android:id="@+id/dv_title"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="2dp"
+            android:background="@drawable/dv_wmp_tab"
             android:ellipsize="end"
-            android:shadowColor="#CC000000"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="7dp"
+            android:shadowColor="#CC001A40"
             android:shadowDy="1"
             android:shadowRadius="3"
             android:singleLine="true"
             android:textColor="#FFFFFF"
-            android:textSize="16sp" />
+            android:textSize="14sp" />
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/dv_bottom"
-        android:clipChildren="false"
-        android:clipToPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@drawable/dv_glass_bottom"
+        android:background="@drawable/dv_wmp_bottom"
+        android:clickable="true"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
         android:orientation="vertical"
-        android:paddingStart="12dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="12dp">
+        android:visibility="gone"
+        tools:ignore="KeyboardInaccessibleWidget">
 
         <LinearLayout
+            android:id="@+id/dv_seek_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -99,18 +136,19 @@
                 android:id="@+id/dv_pos"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minWidth="44dp"
+                android:minWidth="38dp"
                 android:text="0:00"
-                android:textColor="#DDEEFF"
-                android:textSize="13sp" />
+                android:textColor="?attr/dvText"
+                android:textSize="12sp" />
 
             <SeekBar
                 android:id="@+id/dv_seek"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
+                android:layout_height="44dp"
                 android:layout_weight="1"
-                android:maxHeight="6dp"
-                android:minHeight="6dp"
+                android:contentDescription="@string/dv_seek"
+                android:maxHeight="4dp"
+                android:minHeight="4dp"
                 android:progressDrawable="@drawable/dv_seek_progress"
                 android:splitTrack="false"
                 android:thumb="@drawable/dv_seek_thumb" />
@@ -120,82 +158,109 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="end"
-                android:minWidth="44dp"
+                android:minWidth="38dp"
                 android:text="0:00"
-                android:textColor="#DDEEFF"
-                android:textSize="13sp" />
+                android:textColor="?attr/dvText"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="76dp"
-            android:layout_marginTop="4dp"
-            android:clipChildren="false">
+        <!-- Cápsula: repetir e parar | anterior, orbe e próximo na asa | som e volume -->
+        <LinearLayout
+            android:id="@+id/dv_capsule"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="2dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/dv_pill"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="8dp">
 
             <ImageButton
-                android:id="@+id/dv_mute"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:layout_gravity="start|center_vertical"
-                android:background="@drawable/dv_btn_round"
-                android:contentDescription="Som"
+                android:id="@+id/dv_repeat"
+                android:layout_width="44dp"
+                android:layout_height="48dp"
+                android:alpha="0.45"
+                android:background="@drawable/dv_btn_flat"
+                android:contentDescription="@string/dv_repeat_off"
                 android:scaleType="center"
-                android:src="@drawable/dv_ic_volume" />
+                android:src="@drawable/dv_ic_repeat" />
 
-            <!-- Cápsula central: voltar 10s, tocar/pausar (orbe), avançar 10s -->
+            <ImageButton
+                android:id="@+id/dv_stop"
+                android:layout_width="44dp"
+                android:layout_height="48dp"
+                android:background="@drawable/dv_btn_flat"
+                android:contentDescription="@string/dv_stop"
+                android:scaleType="center"
+                android:src="@drawable/dv_ic_stop" />
+
             <LinearLayout
                 android:layout_width="wrap_content"
-                android:layout_height="52dp"
-                android:layout_gravity="center"
-                android:background="@drawable/dv_pill"
+                android:layout_height="38dp"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="2dp"
+                android:background="@drawable/dv_wing"
                 android:clipChildren="false"
                 android:clipToPadding="false"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp">
+                android:gravity="center"
+                android:orientation="horizontal">
 
                 <ImageButton
-                    android:id="@+id/dv_rew"
-                    android:layout_width="48dp"
-                    android:layout_height="44dp"
+                    android:id="@+id/dv_prev"
+                    android:layout_width="46dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/dv_btn_flat"
-                    android:contentDescription="Voltar 10 segundos"
+                    android:contentDescription="@string/dv_prev"
                     android:scaleType="center"
-                    android:src="@drawable/dv_ic_rew" />
+                    android:src="@drawable/dv_ic_prev" />
 
                 <ImageButton
                     android:id="@+id/dv_play"
-                    android:layout_width="68dp"
-                    android:layout_height="68dp"
-                    android:layout_marginStart="4dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="62dp"
+                    android:layout_height="62dp"
                     android:background="@drawable/dv_orb"
-                    android:contentDescription="Tocar ou pausar"
+                    android:contentDescription="@string/dv_pause"
                     android:elevation="4dp"
                     android:scaleType="center"
                     android:src="@drawable/dv_ic_pause" />
 
                 <ImageButton
-                    android:id="@+id/dv_fwd"
-                    android:layout_width="48dp"
-                    android:layout_height="44dp"
+                    android:id="@+id/dv_next"
+                    android:layout_width="46dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/dv_btn_flat"
-                    android:contentDescription="Avançar 10 segundos"
+                    android:contentDescription="@string/dv_next"
                     android:scaleType="center"
-                    android:src="@drawable/dv_ic_fwd" />
+                    android:src="@drawable/dv_ic_next" />
             </LinearLayout>
 
             <ImageButton
-                android:id="@+id/dv_repeat"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:layout_gravity="end|center_vertical"
-                android:alpha="0.45"
-                android:background="@drawable/dv_btn_round"
-                android:contentDescription="Repetir"
+                android:id="@+id/dv_mute"
+                android:layout_width="44dp"
+                android:layout_height="48dp"
+                android:background="@drawable/dv_btn_flat"
+                android:contentDescription="@string/dv_mute"
                 android:scaleType="center"
-                android:src="@drawable/dv_ic_repeat" />
-        </FrameLayout>
+                android:src="@drawable/dv_ic_volume" />
+
+            <SeekBar
+                android:id="@+id/dv_volume"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:contentDescription="@string/dv_volume"
+                android:maxHeight="4dp"
+                android:minHeight="4dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:progressDrawable="@drawable/dv_seek_progress"
+                android:splitTrack="false"
+                android:thumb="@drawable/dv_seek_thumb_small" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

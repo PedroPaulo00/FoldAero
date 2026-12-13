@@ -28,7 +28,7 @@
     <string msgid="8833365367933412986" name="abc_menu_alt_shortcut_label">"Alt+"</string>
     <string msgid="2223301931652355242" name="abc_menu_ctrl_shortcut_label">"Ctrl+"</string>
     <string msgid="838001238306846836" name="abc_menu_delete_shortcut_label">"ଡିଲିଟ କରନ୍ତୁ"</string>
-    <string msgid="7986526966204849475" name="abc_menu_enter_shortcut_label">"ଏଣ୍ଟର୍"</string>
+    <string msgid="7986526966204849475" name="abc_menu_enter_shortcut_label">"ଏଣ୍ଟର"</string>
     <string msgid="375214403600139847" name="abc_menu_function_shortcut_label">"Function+"</string>
     <string msgid="4192209724446364286" name="abc_menu_meta_shortcut_label">"Meta+"</string>
     <string msgid="4741552369836443843" name="abc_menu_shift_shortcut_label">"Shift+"</string>
@@ -51,6 +51,8 @@
     <string msgid="6107532579223922871" name="call_notification_incoming_text">"ଇନକମିଂ କଲ୍"</string>
     <string msgid="8623827134497363134" name="call_notification_ongoing_text">"ଚାଲିଥିବା କଲ୍"</string>
     <string msgid="59049573811482460" name="call_notification_screening_text">"ଏକ ଇନକମିଂ କଲକୁ ସ୍କ୍ରିନ୍ କରୁଛି"</string>
+    <string msgid="5912733858573823945" name="confirm_device_credential_password">"ପାସ୍‌ୱାର୍ଡ୍ ବ୍ୟବହାର କରନ୍ତୁ"</string>
+    <string msgid="4776854077120974966" name="default_error_msg">"ଅଜଣା ତ୍ରୁଟି"</string>
     <string name="exo_controls_cc_disabled_description">ସବଟାଇଟେଲଗୁଡ଼ିକୁ ସକ୍ଷମ କରନ୍ତୁ</string>
     <string name="exo_controls_cc_enabled_description">ସବଟାଇଟେଲଗୁଡ଼ିକୁ ଅକ୍ଷମ କରନ୍ତୁ</string>
     <string name="exo_controls_fastforward_description">ଫାଷ୍ଟ ଫରୱାର୍ଡ କରନ୍ତୁ</string>
@@ -101,6 +103,16 @@
     <string name="exo_track_surround_7_point_1">7.1 ପରିପାର୍ଶ୍ଵ ସାଉଣ୍ଡ</string>
     <string name="exo_track_unknown">ଅଜଣା</string>
     <string name="exo_track_unknown_name">ଅଜଣା (%1$s)</string>
+    <string msgid="1072308044213194243" name="fingerprint_dialog_touch_sensor">"ଟିପଚିହ୍ନ ସେନସର୍‌କୁ ଛୁଅଁନ୍ତୁ"</string>
+    <string msgid="8216738333501875566" name="fingerprint_error_hw_not_available">"ଟିପଚିହ୍ନ ହାର୍ଡୱେର୍‍ ଉପଲବ୍ଧ ନାହିଁ।"</string>
+    <string msgid="6306988885793029438" name="fingerprint_error_hw_not_present">"ଏହି ଡିଭାଇସ୍‌ରେ ଟିପଚିହ୍ନ ସେନସର୍‌ ନାହିଁ"</string>
+    <string msgid="7291787166416782245" name="fingerprint_error_lockout">"ବହୁତ ଅଧିକ ପ୍ରଚେଷ୍ଟା। ଦୟାକରି ପରେ ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।"</string>
+    <string msgid="7520712796891883488" name="fingerprint_error_no_fingerprints">"କୌଣସି ଆଙ୍ଗୁଠି ଚିହ୍ନ ପଞ୍ଜୀକୃତ ହୋଇନାହିଁ।"</string>
+    <string msgid="7627716295344353987" name="fingerprint_error_user_canceled">"ଟିପଚିହ୍ନ କାର୍ଯ୍ୟ ଉପଯୋଗକର୍ତ୍ତାଙ୍କ ଦ୍ୱାରା ବାତିଲ୍ କରାଯାଇଛି।"</string>
+    <string msgid="3873359464293253009" name="fingerprint_not_recognized">"ଚିହ୍ନଟ ହେଲାନାହିଁ"</string>
+    <string msgid="3791785319221634505" name="generic_error_no_device_credential">"କୌଣସି PIN, ପାଟର୍ନ ବା ପାସୱାର୍ଡ ସେଟ୍ ହୋଇନାହିଁ।"</string>
+    <string msgid="1807436368654974044" name="generic_error_no_keyguard">"ଏହି ଡିଭାଇସ୍ PIN, ପାଟର୍ନ କିମ୍ବା ପାସୱାର୍ଡକୁ ସମର୍ଥନ କରେ ନାହିଁ।"</string>
+    <string msgid="7309881387583143581" name="generic_error_user_canceled">"ଉପଯୋଗକର୍ତ୍ତାଙ୍କ ଦ୍ୱାରା ପ୍ରାମାଣିକତା ବାତିଲ୍ କରାଯାଇଛି।"</string>
     <string msgid="6264217191555673260" name="search_menu_title">"ସର୍ଚ୍ଚ କରନ୍ତୁ"</string>
     <string msgid="6277540029070332960" name="status_bar_notification_info_overflow">"999+"</string>
 </resources>

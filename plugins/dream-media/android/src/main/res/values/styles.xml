@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="DvPlayer.Light" parent="Theme.AppCompat.NoActionBar">
+        <item name="dvTopA">#6F9FD0</item>
+        <item name="dvTopB">#A6CBEF</item>
+        <item name="dvTopC">#D8E9F9</item>
+        <item name="dvTopText">#0C2340</item>
+        <item name="dvBarA">#F6FAFE</item>
+        <item name="dvBarB">#DCE8F4</item>
+        <item name="dvBarC">#B4C8DD</item>
+        <item name="dvBarLine">#FFFFFFFF</item>
+        <item name="dvPillA">#FFFFFF</item>
+        <item name="dvPillB">#E3ECF6</item>
+        <item name="dvPillC">#C3D4E6</item>
+        <item name="dvPillEdge">#8AA5C2</item>
+        <item name="dvIcon">#1C4F86</item>
+        <item name="dvText">#16385F</item>
+        <item name="dvOrbA">#BDEAFF</item>
+        <item name="dvOrbB">#3A9BEC</item>
+        <item name="dvOrbC">#0B4EA4</item>
+        <item name="dvOrbEdge">#06346E</item>
+        <item name="dvFillA">#8FD2FF</item>
+        <item name="dvFillB">#2F8FE8</item>
+        <item name="dvTrack">#40143C64</item>
+        <item name="dvTabA">#6DB2F2</item>
+        <item name="dvTabB">#1F68BE</item>
+        <item name="dvTabEdge">#A0CDFF</item>
+        <item name="dvTabLine">#6FD0FF</item>
+        <item name="dvCurve">#26FFFFFF</item>
+    </style>
+    <style name="DvPlayer.Dark" parent="Theme.AppCompat.NoActionBar">
+        <item name="dvTopA">#38414F</item>
+        <item name="dvTopB">#1C222C</item>
+        <item name="dvTopC">#0A0D12</item>
+        <item name="dvTopText">#FFFFFF</item>
+        <item name="dvBarA">#2A3240</item>
+        <item name="dvBarB">#141A23</item>
+        <item name="dvBarC">#06080C</item>
+        <item name="dvBarLine">#59BED7FA</item>
+        <item name="dvPillA">#303947</item>
+        <item name="dvPillB">#161B23</item>
+        <item name="dvPillC">#0A0D12</item>
+        <item name="dvPillEdge">#4DBED7FA</item>
+        <item name="dvIcon">#DDEEFF</item>
+        <item name="dvText">#CFE2FB</item>
+        <item name="dvOrbA">#BDEAFF</item>
+        <item name="dvOrbB">#3A9BEC</item>
+        <item name="dvOrbC">#0B4EA4</item>
+        <item name="dvOrbEdge">#06346E</item>
+        <item name="dvFillA">#8FD2FF</item>
+        <item name="dvFillB">#2F8FE8</item>
+        <item name="dvTrack">#B3000000</item>
+        <item name="dvTabA">#6DB2F2</item>
+        <item name="dvTabB">#1F68BE</item>
+        <item name="dvTabEdge">#A0CDFF</item>
+        <item name="dvTabLine">#6FD0FF</item>
+        <item name="dvCurve">#17A9C8FF</item>
+    </style>
+    <style name="DvPlayer.Pink" parent="Theme.AppCompat.NoActionBar">
+        <item name="dvTopA">#C8538F</item>
+        <item name="dvTopB">#EDA2C6</item>
+        <item name="dvTopC">#FBDCEA</item>
+        <item name="dvTopText">#4A0F2D</item>
+        <item name="dvBarA">#FFF6FA</item>
+        <item name="dvBarB">#FBE3EE</item>
+        <item name="dvBarC">#E9B4CD</item>
+        <item name="dvBarLine">#FFFFFFFF</item>
+        <item name="dvPillA">#FFFFFF</item>
+        <item name="dvPillB">#FBE6F0</item>
+        <item name="dvPillC">#F0C6DA</item>
+        <item name="dvPillEdge">#C987A8</item>
+        <item name="dvIcon">#96245E</item>
+        <item name="dvText">#6E1745</item>
+        <item name="dvOrbA">#FFD3E6</item>
+        <item name="dvOrbB">#E0509A</item>
+        <item name="dvOrbC">#A01D63</item>
+        <item name="dvOrbEdge">#6E0F42</item>
+        <item name="dvFillA">#FFB3D6</item>
+        <item name="dvFillB">#D94C8E</item>
+        <item name="dvTrack">#40641438</item>
+        <item name="dvTabA">#F08BBD</item>
+        <item name="dvTabB">#C8417F</item>
+        <item name="dvTabEdge">#FFC4E0</item>
+        <item name="dvTabLine">#FFC4E0</item>
+        <item name="dvCurve">#26FFFFFF</item>
+    </style>
+    <style name="DvPlayer.Green" parent="Theme.AppCompat.NoActionBar">
+        <item name="dvTopA">#5EA84A</item>
+        <item name="dvTopB">#A6D892</item>
+        <item name="dvTopC">#DFF3D2</item>
+        <item name="dvTopText">#10330F</item>
+        <item name="dvBarA">#F8FDF4</item>
+        <item name="dvBarB">#E3F3D8</item>
+        <item name="dvBarC">#B5D6A0</item>
+        <item name="dvBarLine">#FFFFFFFF</item>
+        <item name="dvPillA">#FFFFFF</item>
+        <item name="dvPillB">#E6F5DB</item>
+        <item name="dvPillC">#C6E2B4</item>
+        <item name="dvPillEdge">#86B270</item>
+        <item name="dvIcon">#25661F</item>
+        <item name="dvText">#1B4E17</item>
+        <item name="dvOrbA">#D6FFB8</item>
+        <item name="dvOrbB">#5CC531</item>
+        <item name="dvOrbC">#257A10</item>
+        <item name="dvOrbEdge">#15520A</item>
+        <item name="dvFillA">#B4EC8E</item>
+        <item name="dvFillB">#3FA52A</item>
+        <item name="dvTrack">#40205014</item>
+        <item name="dvTabA">#7FCE5E</item>
+        <item name="dvTabB">#2E7D32</item>
+        <item name="dvTabEdge">#C3F59E</item>
+        <item name="dvTabLine">#C3F59E</item>
+        <item name="dvCurve">#26FFFFFF</item>
+    </style>
+</resources>

@@ -1,11 +1,13 @@
 ﻿{
   "name": "foldaero",
-  "version": "1.4.0",
+  "version": "1.8.0",
   "private": true,
+  "license": "MIT",
   "description": "Galeria de fotos, vídeos e GIFs com estética Windows XP / Vista / 7",
   "scripts": {
     "sync": "cap sync",
-    "apk": "cap sync android && cd android && gradlew.bat assembleRelease"
+    "apk": "cap sync android && cd android && gradlew.bat assembleRelease",
+    "bundle": "cap sync android && cd android && gradlew.bat bundleRelease"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.3",

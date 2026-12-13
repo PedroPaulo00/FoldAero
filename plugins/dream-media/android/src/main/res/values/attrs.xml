@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cores do player por tema. A tabela é a mesma do bloco .wmp em styles.css. -->
+<resources>
+    <attr name="dvTopA" format="color" />
+    <attr name="dvTopB" format="color" />
+    <attr name="dvTopC" format="color" />
+    <attr name="dvTopText" format="color" />
+    <attr name="dvBarA" format="color" />
+    <attr name="dvBarB" format="color" />
+    <attr name="dvBarC" format="color" />
+    <attr name="dvBarLine" format="color" />
+    <attr name="dvPillA" format="color" />
+    <attr name="dvPillB" format="color" />
+    <attr name="dvPillC" format="color" />
+    <attr name="dvPillEdge" format="color" />
+    <attr name="dvIcon" format="color" />
+    <attr name="dvText" format="color" />
+    <attr name="dvOrbA" format="color" />
+    <attr name="dvOrbB" format="color" />
+    <attr name="dvOrbC" format="color" />
+    <attr name="dvOrbEdge" format="color" />
+    <attr name="dvFillA" format="color" />
+    <attr name="dvFillB" format="color" />
+    <attr name="dvTrack" format="color" />
+    <attr name="dvTabA" format="color" />
+    <attr name="dvTabB" format="color" />
+    <attr name="dvTabEdge" format="color" />
+    <attr name="dvTabLine" format="color" />
+    <attr name="dvCurve" format="color" />
+</resources>

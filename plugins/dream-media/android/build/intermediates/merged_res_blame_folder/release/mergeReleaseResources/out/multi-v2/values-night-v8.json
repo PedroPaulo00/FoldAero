@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "com.dreamview.media.dream-media-release-32:/values-night-v8/values-night-v8.xml",
+            "outputFile": "com.dreamview.media.dream-media-release-33:/values-night-v8/values-night-v8.xml",
             "map": [
                 {
-                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.3\\transforms\\c3f09e8abd8bb01c9314454bd06bb337\\transformed\\appcompat-1.7.1\\res\\values-night-v8\\values-night-v8.xml",
+                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.6\\transforms\\00fa10b26a52cea8220c9b98dfcd3030\\transformed\\appcompat-1.8.0\\res\\values-night-v8\\values-night-v8.xml",
                     "from": {
                         "startLines": "2,3,4,5,6,7,8,9",
                         "startColumns": "4,4,4,4,4,4,4,4",
@@ -21,7 +21,7 @@
                     }
                 },
                 {
-                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.3\\transforms\\15aeab60cf2a4104bd5f96b5fa10e38e\\transformed\\core-splashscreen-1.0.1\\res\\values-night-v8\\values-night-v8.xml",
+                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.6\\transforms\\f941078a29b3b15cf87a3134bdc5f674\\transformed\\core-splashscreen-1.0.1\\res\\values-night-v8\\values-night-v8.xml",
                     "from": {
                         "startLines": "2",
                         "startColumns": "4",
@@ -33,10 +33,10 @@
             ]
         },
         {
-            "outputFile": "com.dreamview.media.dream-media-mergeReleaseResources-30:/values-night-v8/values-night-v8.xml",
+            "outputFile": "com.dreamview.media.dream-media-mergeReleaseResources-31:/values-night-v8/values-night-v8.xml",
             "map": [
                 {
-                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.3\\transforms\\c3f09e8abd8bb01c9314454bd06bb337\\transformed\\appcompat-1.7.1\\res\\values-night-v8\\values-night-v8.xml",
+                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.6\\transforms\\00fa10b26a52cea8220c9b98dfcd3030\\transformed\\appcompat-1.8.0\\res\\values-night-v8\\values-night-v8.xml",
                     "from": {
                         "startLines": "2,3,4,5,6,7,8,9",
                         "startColumns": "4,4,4,4,4,4,4,4",
@@ -53,7 +53,7 @@
                     }
                 },
                 {
-                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.3\\transforms\\15aeab60cf2a4104bd5f96b5fa10e38e\\transformed\\core-splashscreen-1.0.1\\res\\values-night-v8\\values-night-v8.xml",
+                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.6\\transforms\\f941078a29b3b15cf87a3134bdc5f674\\transformed\\core-splashscreen-1.0.1\\res\\values-night-v8\\values-night-v8.xml",
                     "from": {
                         "startLines": "2",
                         "startColumns": "4",

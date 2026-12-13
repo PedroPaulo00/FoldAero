@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+// Chave de lançamento: android/keystore.properties (fora do Git; veja o modelo keystore.properties.example)
+def keystoreFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystoreProps.load(it) }
+
 android {
     namespace = "com.dreamview.gallery"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +12,8 @@ android {
         applicationId "com.dreamview.gallery"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "1.4"
+        versionCode 9
+        versionName "1.8"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,14 +21,38 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            release {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
-            // Mesma chave do APK anterior: a atualização instala por cima e mantém pastas e favoritos.
-            // Para publicar na Play Store, troque por uma chave de lançamento própria.
-            signingConfig signingConfigs.debug
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Sem chave própria, o APK local usa a de desenvolvimento e instala por cima das versões anteriores.
+            // O pacote para a Play Store (bundleRelease) exige a chave: veja o teste no fim deste arquivo.
+            signingConfig keystoreFile.exists() ? signingConfigs.release : signingConfigs.debug
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+// Sem o plugin nativo o app abre, mas sem acesso à galeria. Acontece quando node_modules aponta para
+// um caminho antigo (projeto movido ou renomeado) e o "cap sync" retira o plugin sem avisar.
+if (findProject(':dream-media') == null) {
+    throw new GradleException('Plugin dream-media fora do build. Rode "npm install" e "npx cap sync android".')
+}
+
+// A Play Store recusa pacotes assinados com a chave de desenvolvimento
+gradle.taskGraph.whenReady { graph ->
+    if (!keystoreFile.exists() && graph.allTasks.any { it.name == 'bundleRelease' }) {
+        throw new GradleException('bundleRelease precisa de android/keystore.properties. Veja o README.')
     }
 }
 

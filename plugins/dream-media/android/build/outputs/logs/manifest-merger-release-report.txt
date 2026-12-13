@@ -1,54 +1,102 @@
 -- Merging decision tree log ---
 manifest
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:2:1-21:12
-INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:2:1-21:12
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:2:1-45:12
+INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:2:1-45:12
 	package
-		INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml
+		INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml
+	xmlns:tools
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:3:5-51
 	xmlns:android
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:2:11-69
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:2:11-69
 uses-permission#android.permission.READ_EXTERNAL_STORAGE
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:4:5-107
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:5:5-107
 	android:maxSdkVersion
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:4:78-104
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:5:78-104
 	android:name
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:4:22-77
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:5:22-77
 uses-permission#android.permission.WRITE_EXTERNAL_STORAGE
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:6:5-108
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:7:5-108
 	android:maxSdkVersion
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:6:79-105
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:7:79-105
 	android:name
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:6:22-78
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:7:22-78
 uses-permission#android.permission.READ_MEDIA_IMAGES
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:8:5-76
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:9:5-76
 	android:name
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:8:22-73
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:9:22-73
 uses-permission#android.permission.READ_MEDIA_VIDEO
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:9:5-75
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:10:5-75
 	android:name
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:9:22-72
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:10:22-72
 uses-permission#android.permission.READ_MEDIA_VISUAL_USER_SELECTED
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:11:5-90
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:12:5-90
 	android:name
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:11:22-87
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:12:22-87
+uses-permission#android.permission.ACCESS_MEDIA_LOCATION
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:15:5-80
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:15:22-77
+uses-permission#android.permission.USE_BIOMETRIC
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:17:5-72
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:17:22-69
+uses-permission#android.permission.MANAGE_MEDIA
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:19:5-107
+	tools:ignore
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:19:69-104
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:19:22-68
 application
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:13:5-20:19
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:21:5-44:19
 activity#com.dreamview.media.PlayerActivity
-ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:14:9-19:66
-	android:screenOrientation
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:17:13-49
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:22:9-26:52
 	android:exported
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:16:13-37
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:24:13-37
 	android:configChanges
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:18:13-101
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:25:13-133
 	android:theme
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:19:13-63
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:26:13-49
 	android:name
-		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml:15:13-62
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:23:13-62
+activity#com.dreamview.media.OpenActivity
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:29:9-43:20
+	android:excludeFromRecents
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:32:13-46
+	android:noHistory
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:33:13-37
+	android:exported
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:31:13-36
+	android:theme
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:34:13-59
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:30:13-60
+intent-filter#action:name:android.intent.action.VIEW+action:name:android.provider.action.REVIEW+action:name:com.android.camera.action.REVIEW+category:name:android.intent.category.DEFAULT+data:mimeType:image/*+data:mimeType:video/*
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:35:13-42:29
+action#android.intent.action.VIEW
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:36:17-69
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:36:25-66
+action#android.provider.action.REVIEW
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:37:17-73
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:37:25-70
+action#com.android.camera.action.REVIEW
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:38:17-75
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:38:25-72
+category#android.intent.category.DEFAULT
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:39:17-76
+	android:name
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:39:27-73
+data
+ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:40:17-52
+	android:mimeType
+		ADDED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml:40:23-49
 uses-sdk
-INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml reason: use-sdk injection requested
-INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml
-INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml
+INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml
+INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml
 	android:targetSdkVersion
-		INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml
+		INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml
 	android:minSdkVersion
-		INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\dreamview.exe\plugins\dream-media\android\src\main\AndroidManifest.xml
+		INJECTED from C:\Users\pedro\OneDrive\Documentos\AquariusFresh.exe\FoldAero\plugins\dream-media\android\src\main\AndroidManifest.xml

@@ -1,17 +1,24 @@
 // Service worker: cache do "shell" do app para funcionar offline
-const CACHE = 'foldaero-v4';
+const CACHE = 'foldaero-v8';
 const SHELL = [
   './',
   './index.html',
+  './error.html',
   './manifest.webmanifest',
   './css/styles.css',
-  './assets/fonts/frutiger.ttf',
+  './assets/fonts/open-sans.ttf',
+  './js/boot.js',
   './js/vendor/capacitor.js',
   './js/native.js',
   './js/db.js',
   './js/samples.js',
   './js/app.js',
   './assets/icon-64.png',
+  './assets/task/photos.png',
+  './assets/task/albums.png',
+  './assets/task/star.png',
+  './assets/task/trash.png',
+  './assets/task/trash-full.png',
   './assets/icon-192.png',
   './assets/icon-512.png'
 ];

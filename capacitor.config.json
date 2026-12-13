@@ -4,8 +4,11 @@
   "webDir": "www",
   "backgroundColor": "#0b4fa3",
   "loggingBehavior": "none",
+  "server": {
+    "errorPath": "error.html"
+  },
   "android": {
-    "backgroundColor": "#0b4fa3"
+    "backgroundColor": "#00000000"
   },
   "ios": {
     "contentInset": "never",

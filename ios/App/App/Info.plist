@@ -54,10 +54,15 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UIRequiresFullScreen</key>
 	<true/>
@@ -69,6 +74,8 @@
 	<false/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>O FoldAero mostra as fotos, vídeos e GIFs da sua galeria.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>O FoldAero usa o Face ID para desbloquear o app e as pastas protegidas.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>O FoldAero precisa de acesso para gerenciar as mídias da sua galeria.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>

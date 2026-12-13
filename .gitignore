@@ -9,6 +9,15 @@ android/app/build/
 android/app/.cxx/
 android/app/.transforms/
 
+# Arquivos gerados pelo plugin nativo
+plugins/*/android/build/
+plugins/*/android/.gradle/
+
+# Chaves de assinatura: nunca no repositório
+android/keystore.properties
+*.jks
+*.keystore
+
 # Arquivos gerados pelo iOS
 ios/Pods/
 ios/build/

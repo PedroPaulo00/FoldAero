@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "com.dreamview.media.dream-media-release-32:/values-v29/values-v29.xml",
+            "outputFile": "com.dreamview.media.dream-media-release-33:/values-v29/values-v29.xml",
             "map": [
                 {
-                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.3\\transforms\\15aeab60cf2a4104bd5f96b5fa10e38e\\transformed\\core-splashscreen-1.0.1\\res\\values-v29\\values-v29.xml",
+                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.6\\transforms\\f941078a29b3b15cf87a3134bdc5f674\\transformed\\core-splashscreen-1.0.1\\res\\values-v29\\values-v29.xml",
                     "from": {
                         "startLines": "2,7",
                         "startColumns": "4,4",
@@ -17,10 +17,10 @@
             ]
         },
         {
-            "outputFile": "com.dreamview.media.dream-media-mergeReleaseResources-30:/values-v29/values-v29.xml",
+            "outputFile": "com.dreamview.media.dream-media-mergeReleaseResources-31:/values-v29/values-v29.xml",
             "map": [
                 {
-                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.3\\transforms\\15aeab60cf2a4104bd5f96b5fa10e38e\\transformed\\core-splashscreen-1.0.1\\res\\values-v29\\values-v29.xml",
+                    "source": "C:\\Users\\pedro\\.gradle\\caches\\8.14.6\\transforms\\f941078a29b3b15cf87a3134bdc5f674\\transformed\\core-splashscreen-1.0.1\\res\\values-v29\\values-v29.xml",
                     "from": {
                         "startLines": "2,7",
                         "startColumns": "4,4",

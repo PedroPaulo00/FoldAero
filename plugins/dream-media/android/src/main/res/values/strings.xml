@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dv_toggle_controls">Mostrar ou ocultar controles</string>
+    <string name="dv_play">Reproduzir</string>
+    <string name="dv_pause">Pausar</string>
+    <string name="dv_back">Voltar</string>
+    <string name="dv_seek">Posição do vídeo</string>
+    <string name="dv_repeat_off">Repetir: desligado</string>
+    <string name="dv_repeat_on">Repetir: ligado</string>
+    <string name="dv_stop">Parar</string>
+    <string name="dv_prev">Vídeo anterior. Segure para voltar</string>
+    <string name="dv_next">Próximo vídeo. Segure para avançar</string>
+    <string name="dv_mute">Desativar o som</string>
+    <string name="dv_unmute">Ativar o som</string>
+    <string name="dv_volume">Volume</string>
+    <string name="dv_video">Vídeo</string>
+    <string name="dv_play_error">Não foi possível reproduzir este vídeo.</string>
+    <string name="dv_share">Compartilhar</string>
+    <string name="dv_unlock_title">Desbloquear o FoldAero</string>
+    <string name="dv_unlock_fallback">Usar PIN ou senha</string>
+</resources>
