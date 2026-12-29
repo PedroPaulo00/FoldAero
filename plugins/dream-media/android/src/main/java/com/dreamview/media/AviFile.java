@@ -11,6 +11,7 @@ import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.EOFException;
 import java.io.FileInputStream;
@@ -30,6 +31,11 @@ final class AviFile implements Closeable {
     private static final int RIFF = fourCc("RIFF"), AVI = fourCc("AVI "), LIST = fourCc("LIST"), HDRL = fourCc("hdrl");
     private static final int MOVI = fourCc("movi"), REC = fourCc("rec "), AVIH = fourCc("avih"), STRL = fourCc("strl");
     private static final int STRH = fourCc("strh"), STRF = fourCc("strf"), VIDS = fourCc("vids");
+    private static final int IDX1 = fourCc("idx1"), JUNK = fourCc("JUNK");
+    private static final int HAS_INDEX = 0x10, KEY_FRAME = 0x10;
+    private static final int MAX_INDEXED = 1_000_000;
+    private static final int MAX_STREAMS = 100;
+    private static final int PEEK = 64; // o começo do quadro basta para saber se é completo
     private static final int MAX_HEADER = 4 << 20;
     private static final int MAX_FRAME = 32 << 20;
     private static final int MAX_CHUNKS = 5000; // arquivo estragado não prende a miniatura
@@ -151,6 +157,131 @@ final class AviFile implements Closeable {
             at = body + len + (len & 1);
         }
         return video;
+    }
+
+    /* ---------- Índice ---------- */
+
+    /** Arquivo sem índice remontado: cabeçalho corrigido, os quadros como estão no disco e um índice novo no fim. */
+    static final class Repaired {
+        final byte[] head, tail;
+        final long bodyEnd; // os quadros vão de head.length até aqui, na mesma posição do original
+
+        Repaired(byte[] head, long bodyEnd, byte[] tail) {
+            this.head = head;
+            this.bodyEnd = bodyEnd;
+            this.tail = tail;
+        }
+    }
+
+    /**
+     * Gravação interrompida fica sem índice, e sem ele o Media3 erra o tempo do som e trava a imagem.
+     * Nulo se o arquivo já tiver índice ou não der para recuperar. Percorre o vídeo todo: fora da tela principal.
+     */
+    Repaired repair() throws IOException {
+        if (moviStart < 0 || moviStart > MAX_HEADER || hasIndex()) return null;
+        int[] chunks = new int[MAX_STREAMS];
+        long[] bytes = new long[MAX_STREAMS];
+        ByteArrayOutputStream index = new ByteArrayOutputStream();
+        ByteBuffer entry = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        long at = moviStart, end = moviStart;
+        int count = 0;
+        while (at + 8 <= moviEnd && count < MAX_INDEXED) {
+            ByteBuffer h = read(at, (int) Math.min(8 + PEEK, moviEnd - at));
+            int id = h.getInt(0);
+            long len = h.getInt(4) & 0xFFFFFFFFL, next = at + 8 + len + (len & 1);
+            if (id == LIST && h.limit() >= 12 && h.getInt(8) == REC) {
+                at += 12;
+                continue;
+            }
+            int number = streamOf(id);
+            if (at + 8 + len > moviEnd || (number < 0 && id != LIST && id != JUNK && (id & 0xFFFF) != ('i' | 'x' << 8))) break; // corte ou lixo
+            if (number >= 0) {
+                boolean key = number != stream || chunks[number] == 0 || isKeyFrame(h, (int) Math.min(len, h.limit() - 8));
+                entry.clear();
+                entry.putInt(id).putInt(key ? KEY_FRAME : 0).putInt((int) (at - moviStart + 4)).putInt((int) len);
+                index.write(entry.array(), 0, 16);
+                chunks[number]++;
+                bytes[number] += len;
+                count++;
+            }
+            end = Math.min(next, moviEnd);
+            at = next;
+        }
+        if (chunks[stream] == 0) return null;
+        ByteBuffer head = read(0, (int) moviStart);
+        fixHeader(head, 12, (int) moviStart - 12, new int[1], chunks, bytes);
+        int pad = (int) ((end - moviStart) & 1);
+        ByteBuffer tail = ByteBuffer.allocate(pad + 8 + index.size()).order(ByteOrder.LITTLE_ENDIAN);
+        tail.position(pad);
+        tail.putInt(IDX1).putInt(index.size()).put(index.toByteArray());
+        head.putInt(4, (int) (end + tail.capacity() - 8));
+        head.putInt((int) moviStart - 8, (int) (end - moviStart + 4));
+        return new Repaired(head.array(), end, tail.array());
+    }
+
+    private boolean hasIndex() throws IOException {
+        long size = in.size();
+        int seen = 0;
+        for (long at = moviEnd + (moviEnd & 1); at + 8 <= size && seen++ < MAX_STREAMS; ) {
+            ByteBuffer h = read(at, 8);
+            if (h.getInt(0) == IDX1) return h.getInt(4) != 0;
+            long len = h.getInt(4) & 0xFFFFFFFFL;
+            at += 8 + len + (len & 1);
+        }
+        return false;
+    }
+
+    /** Número da faixa de um bloco "00dc", "01wb"...; -1 se não for um. */
+    private static int streamOf(int id) {
+        int tens = (id & 0xFF) - '0', units = (id >> 8 & 0xFF) - '0';
+        char a = (char) (id >> 16 & 0xFF), b = (char) (id >>> 24);
+        boolean media = (a == 'd' && (b == 'c' || b == 'b')) || (a == 'w' && b == 'b');
+        return media && tens >= 0 && tens <= 9 && units >= 0 && units <= 9 ? tens * 10 + units : -1;
+    }
+
+    /** {@code h} traz o cabeçalho do bloco (8 bytes) e o começo do quadro. */
+    private boolean isKeyFrame(ByteBuffer h, int len) {
+        String mime = mime();
+        if ("video/mjpeg".equals(mime)) return true;
+        if (mime == null) return false;
+        boolean avc = MediaFormat.MIMETYPE_VIDEO_AVC.equals(mime);
+        for (int i = 8; i + 4 < 8 + len; i++) {
+            if (h.get(i) != 0 || h.get(i + 1) != 0 || h.get(i + 2) != 1) continue;
+            int code = h.get(i + 3) & 0xFF;
+            if (avc) {
+                int nal = code & 0x1F;
+                if (nal == 5 || nal == 7) return true;
+                if (nal == 1) return false;
+            } else if (code == 0xB6) {
+                return (h.get(i + 4) & 0xC0) == 0;
+            } else if (code == 0xB0 || code == 0xB3 || code >= 0x20 && code <= 0x2F) {
+                return true; // cabeçalho da sequência só vem antes de um quadro completo
+            }
+        }
+        return false;
+    }
+
+    /** As contagens ficam zeradas ou erradas quando a gravação não terminou. */
+    private void fixHeader(ByteBuffer b, int at, int end, int[] index, int[] chunks, long[] bytes) {
+        while (at + 8 <= end) {
+            int id = b.getInt(at), len = b.getInt(at + 4), body = at + 8;
+            if (len < 0 || len > end - body) return;
+            if (id == LIST && len >= 4 && (b.getInt(body) == HDRL || b.getInt(body) == STRL)) {
+                fixHeader(b, body + 4, body + len, index, chunks, bytes);
+                if (b.getInt(body) == STRL) index[0]++;
+            } else if (id == AVIH && len >= 20) {
+                b.putInt(body + 12, b.getInt(body + 12) | HAS_INDEX);
+                b.putInt(body + 16, chunks[stream]);
+            } else if (id == STRH && len >= 48 && index[0] < MAX_STREAMS) {
+                int sample = b.getInt(body + 44);
+                b.putInt(body + 32, index[0] != stream && sample > 0 ? (int) (bytes[index[0]] / sample) : chunks[index[0]]);
+            }
+            at = body + len + (len & 1);
+        }
+    }
+
+    int readBody(long at, byte[] target, int offset, int length) throws IOException {
+        return in.read(ByteBuffer.wrap(target, offset, length), at);
     }
 
     /* ---------- Miniatura ---------- */

@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import androidx.media3.ui.PlayerView;
 import java.util.ArrayList;
@@ -343,7 +344,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         // Pede o foco de áudio e pausa se o fone for desconectado
         AudioAttributes audio = new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build();
-        player = new ExoPlayer.Builder(this, new Renderers(this)).setAudioAttributes(audio, true).setHandleAudioBecomingNoisy(true).build();
+        player = new ExoPlayer.Builder(this, new Renderers(this)).setMediaSourceFactory(new DefaultMediaSourceFactory(new AviDataSource.Factory(this))).setAudioAttributes(audio, true).setHandleAudioBecomingNoisy(true).build();
         videoView.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override
