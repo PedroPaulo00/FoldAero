@@ -95,6 +95,7 @@ public class DreamMediaPlugin extends Plugin {
     static final String HIDDEN_PREFIX = "_dv_hidden";
     static final String EXTERNAL_PREFIX = "_dv_external";
     private static final String HIDDEN_ID = "[0-9a-f-]+";
+    private final Map<String, long[]> aviInfo = new ConcurrentHashMap<>();
     private static final String MEDIA_TYPE = "image|gif|video";
     private static final String EXPORT_PATH = "Pictures/FoldAero Exportados/";
     private static final int HIDDEN_THUMB_SIZE = 512;
@@ -389,10 +390,28 @@ public class DreamMediaPlugin extends Plugin {
                 o.put("w", c.getInt(sideways ? 8 : 7));
                 o.put("h", c.getInt(sideways ? 7 : 8));
                 o.put("size", c.getLong(9));
-                if (video) o.put("duration", c.getLong(durationCol) / 1000.0);
+                if (video) {
+                    long duration = c.getLong(durationCol);
+                    if (duration <= 0 && AviFile.isAvi(o.optString("name"))) duration = fillFromAvi(o, id, modified);
+                    o.put("duration", duration / 1000.0);
+                }
                 out.add(o);
             }
         }
+    }
+
+    /** O Android não lê .avi: duração e tamanho da imagem saem do próprio arquivo, uma vez por versão dele. */
+    private long fillFromAvi(JSObject o, long id, long modified) {
+        long[] known = aviInfo.computeIfAbsent(id + "_" + modified, (k) -> {
+            try (AviFile avi = AviFile.open(getContext(), contentUri("video", id))) {
+                return avi == null ? new long[3] : new long[] { avi.durationMs, avi.width, avi.height };
+            }
+        });
+        if (known[1] > 0) {
+            o.put("w", known[1]);
+            o.put("h", known[2]);
+        }
+        return known[0];
     }
 
     /* ======================= Player de vídeo nativo ======================= */
@@ -1590,7 +1609,13 @@ public class DreamMediaPlugin extends Plugin {
         if (uri == null) return status(404, "Not Found");
         String mime = externalMimes.get(token);
         if ("thumb".equals(seg.get(1))) {
-            Bitmap bmp = Build.VERSION.SDK_INT >= 29 ? getContext().getContentResolver().loadThumbnail(uri, new Size(1080, 1080), null) : null;
+            Bitmap bmp = null;
+            try {
+                if (Build.VERSION.SDK_INT >= 29) bmp = getContext().getContentResolver().loadThumbnail(uri, new Size(1080, 1080), null);
+            } catch (IOException e) {
+                // formato que o sistema não lê
+            }
+            if (bmp == null && mime != null && mime.startsWith("video/")) bmp = aviThumbnail(uri, 1080);
             if (bmp == null) return status(404, "Not Found");
             File file = new File(new File(getContext().getCacheDir(), FULL_CACHE), "x" + token + ".thumb.jpg");
             writeJpeg(bmp, file.getParentFile(), file, 85);
@@ -1616,8 +1641,19 @@ public class DreamMediaPlugin extends Plugin {
         return fileResponse(file, "image/jpeg");
     }
 
-    @SuppressWarnings("deprecation")
     private Bitmap loadThumbnail(Uri uri, String type, long id, int size) {
+        Bitmap bmp = systemThumbnail(uri, type, id, size);
+        return bmp == null && "video".equals(type) ? aviThumbnail(uri, size) : bmp;
+    }
+
+    private Bitmap aviThumbnail(Uri uri, int size) {
+        try (AviFile avi = AviFile.open(getContext(), uri)) {
+            return avi == null ? null : avi.frame(size);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private Bitmap systemThumbnail(Uri uri, String type, long id, int size) {
         ContentResolver cr = getContext().getContentResolver();
         try {
             if (Build.VERSION.SDK_INT >= 29) return cr.loadThumbnail(uri, new Size(size, size), null);

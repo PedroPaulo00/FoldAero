@@ -15,7 +15,7 @@
     { id: 'pink', label: 'Rosa', bar: '#c8417f', dot: 'linear-gradient(135deg, #ffd3e6, #d94c8e)' },
     { id: 'green', label: 'Verde', bar: '#2e7d32', dot: 'linear-gradient(135deg, #cdf2b4, #2e7d32)' }
   ];
-  const TABS = { geral: 'Geral', albuns: 'Álbuns', favoritos: 'Favoritos', lixeira: 'Lixeira', ocultos: 'Pasta oculta' };
+  const TABS = { geral: 'Geral', albuns: 'Álbuns', favoritos: 'Favoritos', lixeira: 'Lixeira', ocultos: 'Pasta oculta', limpeza: 'Limpeza Inteligente' };
   const MAX_SHARE = 200; // acima disso o Android pode recusar a lista de arquivos
   const MAX_WIDE_COLS = 14;
   const PLAYER_QUEUE_SIDE = 200;
@@ -74,12 +74,17 @@
     rendered: 0,
     observer: null,
     loading: true,
+    complete: false, // a lista tem a galeria inteira (e não só a primeira página)
     access: 'granted', // app nativo: granted | limited | prompt | denied
     askedAccess: false,
     forceRoute: false,
     albumColors: (() => { try { return JSON.parse(store.get('dv-album-colors', '{}')) || {}; } catch (e) { return {}; } })(),
     version: 0,
-    modalCancel: null
+    modalCancel: null,
+    cleanup: {
+      scanning: false, done: false, progress: null, failed: 0, res: null, key: '', rev: 0, loading: false,
+      filter: null, list: [], heads: new Map(), keepers: new Set(), days: 60
+    }
   };
 
   /* ======================= Utilidades ======================= */
@@ -187,6 +192,8 @@
 
   let found = { key: null, version: -1, list: [] };
   function currentList() {
+    // Na Limpeza, a lista é a que a tela montou: os índices dos blocos apontam para ela
+    if (state.route.tab === 'limpeza') return state.cleanup.list;
     const scope = scopeList();
     if (!searching()) return scope;
     const { text, from, to } = state.search;
@@ -211,6 +218,7 @@
     const { tab, album, folder } = state.route;
     return memo(`list:${tab}:${album || ''}:${folder || ''}`, () => {
       if (tab === 'lixeira') return trashed();
+      if (tab === 'limpeza') return [];
       if (tab === 'ocultos') return hiddenItems();
       if (tab === 'favoritos') return active().filter((i) => i.favorite);
       if (folder) { const f = folderById(folder); return f ? folderItems(f) : []; }
@@ -246,6 +254,392 @@
   }
 
   const saveFolders = (list) => DB.putMany('folders', list).catch(() => toast('Erro ao salvar', 'Não foi possível gravar a pasta.', 'i-warning'));
+
+  /* ======================= Limpeza Inteligente ======================= */
+
+  // O motor (smart-cleanup-engine.js) não conhece o bloqueio: tudo o que ele pode ler passa por aqui
+  const CLEANUP_MAX_DELETE = 500; // acima disso o Android pode recusar o pedido ao sistema
+  const cleanupSizes = new Map(); // iOS: a lista não traz o tamanho dos arquivos
+  let cleanupLoading = null;
+
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    const s = el('script', { src, onload: resolve, onerror: () => { s.remove(); reject(new Error(src)); } });
+    document.head.append(s);
+  });
+
+  // Carregado só quando pedido: não pesa na abertura do app
+  function loadCleanup() {
+    if (!cleanupLoading) {
+      cleanupLoading = loadScript('js/cleanup-math.js')
+        .then(() => loadScript('js/smart-cleanup-engine.js'))
+        .catch((e) => { cleanupLoading = null; throw e; });
+    }
+    return cleanupLoading;
+  }
+  const cleanupEngine = () => (typeof SmartCleanup === 'undefined' ? null : SmartCleanup);
+
+  // Pasta oculta nunca entra. Pasta com bloqueio também não, mesmo depois de desbloqueada
+  const cleanupAllowed = (i) => (i.src === 'local' || i.src === 'device') && !i.deletedAt && !state.lock.appLocked && !state.pick && !state.lock.folders.includes(i.album);
+  const cleanupItems = () => state.items.filter(cleanupAllowed);
+  // Só com a galeria inteira: a varredura apaga o cache de quem não está na lista
+  const cleanupReady = () => !state.loading && state.complete && !state.pick && !state.lock.appLocked;
+
+  async function cleanupSource(i) {
+    if (i.src === 'local') return { data: i.thumb || i.blob, full: !i.thumb };
+    return { data: NM.thumbUrl(i), full: false };
+  }
+
+  // Arquivo original, só para conferir cópias idênticas
+  async function cleanupBytes(i) {
+    if (i.src === 'local') return i.blob.arrayBuffer();
+    const res = await fetch(NM.fullUrl(i) || await NM.loadFull(i));
+    if (!res.ok) throw new Error('arquivo');
+    return res.arrayBuffer();
+  }
+
+  // iOS: as miniaturas precisam ser geradas pelo plugin antes da leitura
+  const cleanupPrepare = (batch) => NM.loadThumbs(batch.filter((i) => i.src === 'device'), () => {});
+
+  async function cleanupScan(onProgress) {
+    await loadCleanup();
+    // O Cancelar pode ter sido tocado enquanto o motor ainda carregava
+    if (state.cleanup.aborted || !cleanupReady()) return { cancelled: true, total: 0, failed: 0 };
+    return SmartCleanup.scan({
+      items: cleanupItems(),
+      allow: cleanupAllowed,
+      source: cleanupSource,
+      bytes: cleanupBytes,
+      prepare: NM && NM.async ? cleanupPrepare : null,
+      onProgress
+    });
+  }
+
+  const cleanupCancel = () => {
+    state.cleanup.aborted = true;
+    const e = cleanupEngine();
+    if (e) e.cancel();
+  };
+
+  const cleanupKnownBytes = (res) => [...res.reasons.keys()].reduce((a, id) => a + (cleanupSizes.get(id) || 0), 0);
+  let cleanupSizing = false;
+
+  // iOS: pergunta os tamanhos um a um, sem segurar a tela. Ficam fora do item: mudar it.size invalidaria o cache
+  async function cleanupFetchSizes() {
+    if (cleanupSizing || !NM || !NM.details) return;
+    cleanupSizing = true;
+    let asked = 0;
+    while (!state.lock.appLocked) {
+      const res = state.cleanup.res;
+      const id = res && [...res.reasons.keys()].find((k) => !cleanupSizes.has(k));
+      if (!id) break;
+      const it = byId(id);
+      cleanupSizes.set(id, it ? await NM.details(it).then((r) => r.size || 0).catch(() => 0) : 0);
+      if (++asked % 40 === 0) cleanupShowSizes();
+    }
+    cleanupSizing = false;
+    if (asked) cleanupShowSizes();
+  }
+
+  // Sugestões atuais; refaça a cada exclusão, bloqueio ou troca do prazo
+  async function cleanupResults(days) {
+    await loadCleanup();
+    await SmartCleanup.open();
+    const out = SmartCleanup.results({ items: cleanupItems(), allow: cleanupAllowed, days });
+    if (NM && NM.details) out.bytes = cleanupKnownBytes(out);
+    return out;
+  }
+
+  // Apaga do cache o que não pode ser analisado (itens de pastas que passaram a ter bloqueio)
+  async function cleanupForget(ids) {
+    if (!ids.length) return;
+    try {
+      await loadCleanup();
+      await SmartCleanup.forget(ids);
+    } catch (e) { /* sem o motor, a próxima varredura limpa */ }
+  }
+  const cleanupForgetLocked = () => cleanupForget(state.items.filter((i) => state.lock.folders.includes(i.album)).map((i) => i.id));
+
+  // A única saída para exclusão: o mesmo fluxo da galeria, com a confirmação de sempre
+  async function cleanupDelete(ids) {
+    const list = ids.map(byId).filter((i) => i && cleanupAllowed(i)).map((i) => i.id);
+    if (!list.length) return false;
+    const part = list.slice(0, CLEANUP_MAX_DELETE);
+    const done = await moveToTrash(part);
+    if (done) {
+      renderTaskbarBadges();
+      if (list.length > part.length) {
+        toast('Movido para a Lixeira', `Foram ${part.length} itens de uma vez. Faltam ${list.length - part.length}: selecione de novo.`, 'i-trash', 6000);
+      }
+    }
+    return done;
+  }
+
+  /* ---------- Tela ---------- */
+
+  const CLEANUP_FILTERS = [['similar', 'Parecidas'], ['old', 'Antigas'], ['quality', 'Borradas e escuras'], ['other', 'Outras']];
+  const CLEANUP_DAYS = [30, 60, 90, 180];
+  const cl = state.cleanup;
+  if (CLEANUP_DAYS.includes(+store.get('dv-cleanup-days'))) cl.days = +store.get('dv-cleanup-days');
+
+  const cleanupReasonText = (id) => ((cl.res && cl.res.reasons.get(id)) || []).map((r) => SmartCleanup.REASONS[r]).join(', ');
+  const cleanupKey = () => [state.version, cl.days, cl.rev].join('|');
+  const onCleanup = () => state.route.tab === 'limpeza';
+
+  // Recalcula as sugestões (rápido, a partir do cache) e redesenha a tela
+  async function cleanupRefresh() {
+    if (cl.loading) return;
+    cl.loading = true;
+    try {
+      let key;
+      do {
+        key = cleanupKey();
+        await cleanupForgetLocked();
+        cl.res = await cleanupResults(cl.days);
+        cl.key = key;
+      } while (key !== cleanupKey());
+    } catch (e) {
+      cl.res = null;
+      cl.key = cleanupKey();
+      toast('Limpeza indisponível', 'Não foi possível carregar a análise.', 'i-warning', 5000);
+    }
+    cl.loading = false;
+    if (onCleanup()) render({ keepScroll: true });
+  }
+
+  const cleanupInvalidate = () => { cl.rev++; cleanupRefresh(); };
+
+  // Monta a lista na ordem da tela: nos grupos, a foto que fica vem primeiro
+  function cleanupLayout() {
+    const list = [], heads = new Map(), keepers = new Set();
+    const res = cl.done && cl.res;
+    if (res) {
+      const usable = (id) => { const i = byId(id); return i && cleanupAllowed(i) ? i : null; };
+      if (cl.filter === 'similar') {
+        res.groups.forEach((g) => {
+          const keep = usable(g.keep);
+          const rest = g.items.filter((x) => res.reasons.has(x.id)).map((x) => usable(x.id)).filter(Boolean);
+          if (!keep || !rest.length) return;
+          heads.set(list.length, rest.map((i) => i.id));
+          keepers.add(keep.id);
+          list.push(keep, ...rest);
+        });
+      } else {
+        list.push(...(res.byCategory[cl.filter] || []).map(usable).filter(Boolean).sort(byDate));
+      }
+    }
+    cl.list = list;
+    cl.heads = heads;
+    cl.keepers = keepers;
+  }
+
+  // Sugeridas do filtro atual; a melhor de cada grupo nunca entra
+  const cleanupSuggested = () => cl.list.filter((i) => !cl.keepers.has(i.id) && cl.res.reasons.has(i.id)).map((i) => i.id);
+
+  function cleanupSelect(ids) {
+    if (!state.selecting) enterSelection();
+    ids.forEach((id) => state.selected.add(id));
+    syncSelection();
+  }
+
+  async function cleanupRunScan() {
+    if (cl.scanning || !cleanupReady()) return;
+    if (state.selecting) exitSelection(false);
+    cl.scanning = true;
+    cl.aborted = false;
+    cl.progress = { phase: 'measure', done: 0, total: 0 };
+    render();
+    try {
+      const r = await cleanupScan((p) => { cl.progress = p; paintCleanupProgress(); });
+      if (!r.cancelled) {
+        cl.done = true;
+        cl.failed = r.failed;
+        cl.filter = null;
+        cl.rev++;
+        if (!onCleanup()) toast('Análise concluída', 'Abra a Limpeza Inteligente para ver as sugestões.', 'i-cleanup', 5000);
+      }
+    } catch (e) {
+      toast('Não foi possível analisar', 'A análise parou. Seus arquivos não foram alterados.', 'i-warning', 5000);
+    }
+    cl.scanning = false;
+    if (onCleanup()) render();
+  }
+
+  function cleanupProgressText() {
+    const p = cl.progress;
+    if (p.phase === 'verify') return `Conferindo cópias idênticas: ${p.done} de ${p.total}`;
+    if (p.phase === 'group') return 'Comparando fotos parecidas…';
+    return p.total ? `Analisando fotos: ${p.done} de ${p.total}` : 'Preparando…';
+  }
+
+  function cleanupSummary() {
+    const total = cl.res.reasons.size;
+    const size = cl.res.bytes ? ` · ${NM && NM.details ? 'cerca de ' : ''}${fmtSize(cl.res.bytes)}` : '';
+    const text = total ? `${plural(total, 'sugestão', 'sugestões')}${size}. Confira antes de excluir.` : 'Nenhuma sugestão. Sua galeria está em ordem.';
+    return text + (cl.failed ? ` ${plural(cl.failed, 'foto não pôde ser lida', 'fotos não puderam ser lidas')}.` : '');
+  }
+
+  function cleanupShowSizes() {
+    if (!cl.res) return;
+    cl.res.bytes = cleanupKnownBytes(cl.res);
+    const line = $('#cl-summary');
+    if (line) line.textContent = cleanupSummary();
+  }
+
+  function paintCleanupProgress() {
+    const box = $('#cl-progress');
+    if (!box) return;
+    const p = cl.progress;
+    const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+    box.setAttribute('aria-valuenow', pct);
+    box.firstChild.style.width = pct + '%';
+    $('#cl-progress-text').textContent = cleanupProgressText();
+  }
+
+  function renderCleanup(minCount) {
+    if (cl.scanning) {
+      const box = el('div', { class: 'empty' }, `${icon('i-cleanup')}<h2>Analisando a galeria</h2>
+        <div class="progress" id="cl-progress" role="progressbar" aria-label="Análise" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+        <p id="cl-progress-text"></p>`);
+      box.append(el('button', { class: 'btn', onclick: cleanupCancel }, 'Cancelar'));
+      ui.content.append(box);
+      paintCleanupProgress();
+      return;
+    }
+    if (!cl.done) {
+      const box = el('div', { class: 'empty' }, `${icon('i-cleanup')}<h2>Limpeza Inteligente</h2>
+        <p>Encontra fotos parecidas, antigas, borradas ou escuras. A análise é feita só neste aparelho.</p>
+        <p>Nada é apagado sozinho: você revisa e escolhe. A Pasta oculta e as pastas bloqueadas ficam de fora.</p>`);
+      const row = el('div', { class: 'row' });
+      row.append(el('button', { class: 'btn primary', onclick: cleanupRunScan, disabled: !cleanupReady() }, `${icon('i-search')}Analisar galeria`));
+      box.append(row);
+      ui.content.append(box);
+      return;
+    }
+    // Só quando algo mudou: se a carga falhar, não fica tentando sem parar
+    if (cl.key !== cleanupKey()) cleanupRefresh();
+    const res = cl.res;
+    if (!res) {
+      const box = el('div', { class: 'empty' }, `${icon('i-cleanup')}<p>${cl.loading ? 'Preparando as sugestões…' : 'Não foi possível mostrar as sugestões.'}</p>`);
+      if (!cl.loading) box.append(el('button', { class: 'btn', onclick: cleanupInvalidate }, 'Tentar novamente'));
+      ui.content.append(box);
+      return;
+    }
+
+    const total = res.reasons.size;
+    ui.content.append(el('div', { class: 'info-strip' }, `${icon('i-info')}<span id="cl-summary">${esc(cleanupSummary())}</span>`));
+    if (total) cleanupFetchSizes();
+
+    const tabs = el('div', { class: 'cl-tabs', role: 'tablist' });
+    CLEANUP_FILTERS.forEach(([id, label]) => {
+      tabs.append(el('button', {
+        class: 'cl-tab' + (id === cl.filter ? ' on' : ''), role: 'tab', 'aria-selected': String(id === cl.filter),
+        onclick: () => {
+          if (state.selecting) exitSelection(false);
+          cl.filter = id;
+          render();
+        }
+      }, `${label} <small>(${res.byCategory[id].length})</small>`));
+    });
+    ui.content.append(tabs);
+
+    if (cl.filter === 'old') {
+      const select = el('select', { class: 'textbox', 'aria-label': 'Idade mínima' });
+      CLEANUP_DAYS.forEach((d) => select.append(el('option', { value: d, selected: d === cl.days }, `${d} dias`)));
+      select.addEventListener('change', () => {
+        cl.days = +select.value;
+        store.set('dv-cleanup-days', cl.days);
+        if (state.selecting) exitSelection(false);
+        cleanupRefresh();
+      });
+      const line = el('label', { class: 'cl-days' }, 'Downloads e capturas com mais de');
+      line.append(select);
+      ui.content.append(line);
+    }
+
+    if (!cl.list.length) {
+      ui.content.append(el('p', { class: 'cl-none' }, 'Nada nesta categoria.'));
+      return;
+    }
+    renderGrid(cl.list, {
+      header: (i) => {
+        const ids = cl.heads.get(i);
+        if (!ids) return null;
+        const h = el('h3', { class: 'group-header' }, `Grupo <small>(${ids.length + 1})</small>`);
+        h.append(el('button', { class: 'btn cl-group-btn', onclick: () => cleanupSelect(ids) }, 'Selecionar sugeridas'));
+        return h;
+      },
+      label: (it) => (cl.keepers.has(it.id) ? { text: 'Manter', keep: true } : { text: cleanupReasonText(it.id) })
+    }, minCount);
+  }
+
+  async function cleanupIgnore(ids) {
+    try {
+      await SmartCleanup.ignore(ids);
+    } catch (e) {
+      toast('Não foi possível ignorar', 'A escolha não foi gravada.', 'i-warning');
+      return false;
+    }
+    toast('Sugestão ignorada', `${plural(ids.length, 'foto não será sugerida', 'fotos não serão sugeridas')} de novo.`, 'i-ignore');
+    cl.rev++;
+    return true;
+  }
+
+  async function cleanupConfirmDelete(ids) {
+    const chosen = new Set(ids);
+    let start = null;
+    let whole = false;
+    [...cl.heads.keys(), cl.list.length].forEach((end) => {
+      if (start != null && cl.list.slice(start, end).every((i) => chosen.has(i.id))) whole = true;
+      start = end;
+    });
+    if (cl.filter === 'similar' && whole) {
+      const ok = await confirmBox({
+        title: 'Grupo inteiro selecionado', icon: 'i-warning',
+        message: 'Você selecionou todas as fotos de um grupo, inclusive a marcada como "Manter".',
+        detail: 'Nenhuma cópia desse grupo vai sobrar na galeria. Continuar?', ok: 'Continuar', cancel: 'Voltar'
+      });
+      if (!ok) return false;
+    }
+    return cleanupDelete(ids);
+  }
+
+  function renderCleanupCommands(bar) {
+    if (cl.scanning || !cl.done || !cl.res) return;
+    if (state.selecting) {
+      const ids = () => [...state.selected];
+      const n = state.selected.size;
+      bar.append(
+        cmd('Cancelar', 'i-close', () => exitSelection(), { cls: 'cancel' }),
+        el('span', { class: 'cmd-label' }, `${n}<span class="cmd-label-long"> ${n === 1 ? 'selecionado' : 'selecionados'}</span>`),
+        cmd('Sugeridas', 'i-select', () => cleanupSelect(cleanupSuggested()), { cls: 'labeled' }),
+        el('span', { class: 'cmd-sep' }),
+        cmd('Ignorar', 'i-ignore', afterSelection(() => cleanupIgnore(ids())), { disabled: !n, cls: 'labeled' }),
+        cmd('Excluir selecionadas', 'i-trash', afterSelection(() => cleanupConfirmDelete(ids())), { disabled: !n, cls: 'danger labeled' })
+      );
+      return;
+    }
+    bar.append(
+      cmd('Analisar de novo', 'i-restore', cleanupRunScan, { disabled: !cleanupReady() }),
+      cmd('Selecionar', 'i-select-off', () => enterSelection(), { disabled: !cl.list.length }),
+      cmd('Sugeridas', 'i-select', () => cleanupSelect(cleanupSuggested()), { disabled: !cl.list.length })
+    );
+    if (SmartCleanup.ignoredCount) {
+      bar.append(el('span', { class: 'cmd-spacer' }), cmd('Ignoradas', 'i-restore', async () => {
+        await SmartCleanup.unignore().catch(() => {});
+        cleanupInvalidate();
+        toast('Ignoradas restauradas', 'Elas voltam a ser sugeridas.', 'i-restore');
+      }, { cls: 'labeled' }));
+    }
+  }
+
+  // Cartão na tela de Álbuns
+  function cleanupCard() {
+    const card = folderCard('#/limpeza', 'Limpeza Inteligente', [], '#7fd0ff', {});
+    card.setAttribute('data-cleanup', '');
+    $('.folder-art', card).insertAdjacentHTML('beforeend', `<span class="folder-lock">${icon('i-cleanup')}</span>`);
+    $('.folder-count', card).textContent = 'Sugestões de exclusão';
+    return card;
+  }
 
   /* ======================= Fontes de imagem ======================= */
 
@@ -332,9 +726,9 @@
     if (!window.createImageBitmap || file.size < 250 * 1024) return null;
     try {
       const bmp = await createImageBitmap(file);
-      const t = await drawThumb(bmp, bmp.width, bmp.height);
+      const out = { thumb: await drawThumb(bmp, bmp.width, bmp.height), w: bmp.width, h: bmp.height };
       bmp.close && bmp.close();
-      return t;
+      return out;
     } catch (e) {
       return null;
     }
@@ -393,6 +787,7 @@
           type,
           mime: f.type,
           album: opts.album || albumFor(f),
+          guessedAlbum: !opts.album && !(f.webkitRelativePath || '').includes('/'),
           date: opts.dateFn ? opts.dateFn(f, n) : dateFor(f),
           added: Date.now(),
           favorite: false,
@@ -402,7 +797,7 @@
           duration: null
         };
         if (type === 'video') Object.assign(item, await videoThumb(f));
-        else if (type === 'image') item.thumb = await imageThumb(f);
+        else if (type === 'image') Object.assign(item, await imageThumb(f));
         batch.push(item);
         added.push(item);
         if (batch.length >= 20 || n === fresh.length - 1) {
@@ -467,6 +862,7 @@
       }
       lastScan = Date.now();
     }
+    state.complete = complete;
     setItems([...state.items.filter((i) => i.src !== 'device'), ...list]);
     if (complete) syncFolderRecords();
     // A lista é recriada: o visualizador aberto passa a usar os novos objetos
@@ -491,6 +887,8 @@
           await loadDevice();
           if (sig !== signature() || before !== state.access) render({ keepScroll: true });
         } else if (before !== state.access) {
+          state.complete = false;
+          cleanupCancel();
           setItems(state.items.filter((i) => i.src !== 'device'));
           render();
         }
@@ -671,6 +1069,7 @@
     setItems(state.items.filter((i) => !set.has(i.id)));
     const touched = state.folders.filter((f) => f.items.some((id) => set.has(id)));
     touched.forEach((f) => (f.items = f.items.filter((id) => !set.has(id))));
+    if (cleanupEngine()) cleanupEngine().forget([...set]).catch(() => {});
     const localIds = list.filter((i) => i.src === 'local').map((i) => i.id);
     const metaIds = list.filter((i) => i.src === 'device').map((i) => i.id);
     metaIds.forEach((id) => state.meta.delete(id));
@@ -888,7 +1287,10 @@
 
   function startPick(target) {
     state.pickFor = target;
+    const from = history.state;
     go('#/geral');
+    // No navegador, a escolha ocupa o lugar da pasta no histórico e o devolve ao terminar
+    if (!IS_NATIVE) history.replaceState({ picking: true, from }, '');
     enterSelection();
     toast(IS_NATIVE ? 'Mover para a pasta' : 'Adicionar à pasta', `Toque nas fotos e vídeos e depois em "${IS_NATIVE ? 'Mover para cá' : 'Adicionar'}".`, 'i-folder');
   }
@@ -1409,7 +1811,8 @@
       return;
     }
     if (location.hash !== hash) {
-      if (isDrill(hash) && !IS_NATIVE) history.pushState({ drill: true }, '', hash);
+      if (isDrill(hash) && history.state && history.state.picking) history.replaceState(history.state.from, '', hash);
+      else if (isDrill(hash) && !IS_NATIVE) history.pushState({ drill: true }, '', hash);
       else history.replaceState(null, '', hash);
     }
     onRoute();
@@ -1417,6 +1820,7 @@
 
   function onRoute() {
     const r = parseRoute();
+    if (r.tab === 'limpeza' && state.pick) return go('#/geral');
     if (r.folder && !state.loading) {
       const f = folderById(r.folder);
       if (!f) return go('#/albuns');
@@ -1464,8 +1868,8 @@
     const scroll = keepScroll ? ui.content.scrollTop : 0;
     const minCount = keepScroll ? state.rendered : 0;
 
-    document.querySelectorAll('.task').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
-    ui.back.disabled = !(state.route.album || state.route.folder);
+    document.querySelectorAll('.task').forEach((t) => t.classList.toggle('active', t.dataset.tab === (tab === 'limpeza' ? 'albuns' : tab)));
+    ui.back.disabled = !(state.route.album || state.route.folder || tab === 'limpeza');
     renderBreadcrumb();
     renderTaskbarBadges();
 
@@ -1474,10 +1878,23 @@
     ui.content.classList.toggle('selecting', state.selecting);
     state.rendered = 0;
 
+    if (tab === 'limpeza') {
+      cleanupLayout();
+      // Ao abrir, escolhe o primeiro filtro com sugestões
+      if (cl.done && cl.res && cl.key === cleanupKey() && !cl.filter) {
+        cl.filter = (CLEANUP_FILTERS.find(([id]) => cl.res.byCategory[id].length) || CLEANUP_FILTERS[0])[0];
+        cleanupLayout();
+      }
+      if (state.selecting) {
+        const shown = new Set(cl.list.map((i) => i.id));
+        state.selected.forEach((id) => { if (!shown.has(id)) state.selected.delete(id); });
+      }
+    }
     const list = currentList();
     if (state.loading) ui.content.append(el('div', { class: 'empty' }, `${icon('i-photos')}<p>Carregando a galeria…</p>`));
     else if (needsAccess()) renderAccess();
     else if (tab === 'albuns' && !state.route.album && !state.route.folder) renderAlbums();
+    else if (tab === 'limpeza') renderCleanup(minCount);
     else if (!list.length) renderEmpty();
     else {
       if (tab === 'lixeira') {
@@ -1515,11 +1932,14 @@
   function renderBreadcrumb() {
     const { tab, album, folder } = state.route;
     const sep = icon('i-chevron', 'sep');
-    let html = `<img src="assets/icon-64.png" alt=""><span>Bibliotecas</span>${sep}`;
     const f = folder && folderById(folder);
-    if (album || f) html += `<a href="#/albuns">Álbuns</a>${sep}<span>${esc(album || f.name)}</span>`;
+    const deep = tab === 'limpeza' || album || f;
+    let html = `<img src="assets/icon-64.png" alt=""><span class="crumb-root">Bibliotecas</span>${sep}`;
+    if (tab === 'limpeza') html += `<a href="#/albuns">Álbuns</a>${sep}<span>${TABS[tab]}</span>`;
+    else if (album || f) html += `<a href="#/albuns">Álbuns</a>${sep}<span>${esc(album || f.name)}</span>`;
     else html += `<span>${TABS[tab]}</span>`;
     ui.breadcrumb.innerHTML = html;
+    ui.breadcrumb.classList.toggle('deep', !!deep);
   }
 
   function renderTaskbarBadges() {
@@ -1550,6 +1970,8 @@
       const end = Math.min(list.length, i + CHUNK);
       for (; i < end; i++) {
         const it = list[i];
+        const head = opts.header && opts.header(i);
+        if (head) frag.append(head);
         if (opts.headers) {
           const k = g.key(it.date);
           if (k !== lastKey) {
@@ -1603,6 +2025,11 @@
     if (it.favorite && !opts.trash) html += `<span class="badge badge-fav">${icon('i-star')}</span>`;
     if (opts.trash) html += `<span class="badge badge-days">${plural(daysLeft(it), 'dia', 'dias')}</span>`;
     html += `<span class="check">${icon('i-check')}</span>`;
+    const tag = opts.label && opts.label(it);
+    if (tag) {
+      html += `<span class="badge badge-reason${tag.keep ? ' keep' : ''}">${esc(tag.text)}</span>`;
+      b.setAttribute('aria-label', `${tileLabel(it)}, ${tag.text}`);
+    }
     b.innerHTML = html;
     return b;
   }
@@ -1658,10 +2085,13 @@
     section('Pastas vazias', empties.length, empties.map(card));
     section('Pastas bloqueadas', locked.length, locked.map((name) => folderCard(`#/albuns/a/${encodeURIComponent(name)}`, name, [], state.albumColors[name], { album: name }, true)));
     const titled = pending.length || empties.length || locked.length;
+    if (!state.pick && titled) section('', 1, [cleanupCard()]);
     section(titled ? (IS_NATIVE ? 'Pastas do aparelho' : 'Pastas importadas') : '', albums.length, albums.map(([name, items]) => {
       previews.push(...items.slice(0, 3));
       return folderCard(`#/albuns/a/${encodeURIComponent(name)}`, name, items, state.albumColors[name], { album: name });
     }));
+    // Sem outras seções, o cartão da Limpeza divide a linha com os álbuns
+    if (!state.pick && !titled) $('.folders', ui.content).prepend(cleanupCard());
     // iOS: miniaturas das capas chegam depois
     if (NM && NM.async) {
       NM.loadThumbs(previews.filter((i) => i.src === 'device'), (batch) => batch.forEach((i) => {
@@ -1739,6 +2169,7 @@
     const bar = ui.commandbar;
     bar.innerHTML = '';
     bar.classList.toggle('selecting', state.selecting);
+    if (tab === 'limpeza') return renderCleanupCommands(bar);
     const isTrash = tab === 'lixeira';
     const list = state.loading || needsAccess() ? [] : currentList();
     const f = folder && folderById(folder);
@@ -1878,6 +2309,10 @@
     }
     if (state.loading || needsAccess()) {
       ui.statusbar.textContent = '';
+      return;
+    }
+    if (tab === 'limpeza') {
+      ui.statusbar.innerHTML = `${icon('i-cleanup')}${state.cleanup.list.length ? plural(state.cleanup.list.length, 'foto', 'fotos') : 'Limpeza Inteligente'}`;
       return;
     }
     if (tab === 'albuns' && !album && !folder) {
@@ -2025,6 +2460,10 @@
   let press = null; // toque em andamento sobre um bloco
   let sweep = null;
 
+  // Vídeo sem miniatura (codec que o aparelho não tem): fica o fundo do quadro, sem o ícone de imagem quebrada
+  const markThumb = (e) => { if (e.target.tagName === 'IMG') e.target.classList.toggle('no-thumb', e.type === 'error'); };
+  ui.content.addEventListener('error', markThumb, true);
+  ui.content.addEventListener('load', markThumb, true);
   ui.content.addEventListener('pointerdown', (e) => {
     const t = e.target.closest('.tile');
     if (!t || e.button > 0 || (state.pick && !state.pick.multiple)) return;
@@ -2086,7 +2525,7 @@
     const card = e.target.closest('.folder');
     if (!card) return;
     e.preventDefault();
-    if (state.pick || card.dataset.locked != null) return;
+    if (state.pick || card.dataset.locked != null || card.dataset.cleanup != null) return;
     navigator.vibrate && navigator.vibrate(15);
     editColor({ folder: card.dataset.folder, album: card.dataset.album });
   });
@@ -2271,7 +2710,8 @@
     const meta = view.trash
       ? `Excluído · ${plural(daysLeft(it), 'dia restante', 'dias restantes')}`
       : `${fmtDate(it.date)} · ${it.album}`;
-    $('#v-meta').textContent = `${view.index + 1} de ${view.list.length} · ${meta}`;
+    const why = state.route.tab === 'limpeza' && !view.external && (state.cleanup.keepers.has(it.id) ? 'Manter' : cleanupReasonText(it.id));
+    $('#v-meta').textContent = `${view.index + 1} de ${view.list.length} · ${why ? why + ' · ' : ''}${meta}`;
   }
 
   // No app nativo o vídeo abre no player próprio, com decodificação por hardware
@@ -2313,10 +2753,15 @@
         bindVideo(media, slide);
       } else {
         media = el('img', { alt: displayName(it), draggable: 'false' });
+        media.addEventListener('load', () => slide.classList.remove('broken'));
+        slide.append(el('div', { class: 'slide-note', role: 'alert' }, `${icon('i-warning')}<b>Não foi possível abrir esta foto</b><span>O arquivo pode estar danificado ou em um formato que este aparelho não abre.</span>`));
         // Formato que o aparelho não decodifica: fica a prévia gerada pelo sistema
         media.addEventListener('error', () => {
           const preview = it.src !== 'local' && NM.thumbUrl(it, 1080);
-          if (!preview || media.getAttribute('src') === preview) return;
+          if (!preview || media.getAttribute('src') === preview) {
+            slide.classList.add('broken');
+            return;
+          }
           media.src = preview;
           toast('Mostrando prévia', 'Este aparelho não abre este formato em tamanho original.', 'i-info');
         });
@@ -2381,6 +2826,13 @@
         }, { cls: it.favorite ? 'on' : '' })
       );
       if (still) left.append(zoomBtn());
+      if (state.route.tab === 'limpeza' && cl.res && cl.res.reasons.has(it.id) && !cl.keepers.has(it.id)) {
+        left.append(vb('Ignorar sugestão', 'i-ignore', async () => {
+          if (!(await cleanupIgnore([it.id]))) return;
+          view.dirty = true;
+          dropCurrent();
+        }));
+      }
     }
 
     const webVideoItem = it.type === 'video' && !IS_NATIVE;
@@ -2448,6 +2900,9 @@
       big.hidden = !v.paused;
       paintPlayButton(v);
     };
+    // Formato que o navegador não abre (.avi, por exemplo): avisa em vez de deixar a tela preta
+    slide.append(el('div', { class: 'slide-note', role: 'alert' }, `${icon('i-warning')}<b>Não foi possível abrir este vídeo</b><span>O arquivo pode estar danificado ou em um formato que o navegador não reproduz, como .avi. O app para Android abre mais formatos.</span>`));
+    v.addEventListener('error', () => { if (v.getAttribute('src')) { slide.classList.add('broken'); big.hidden = true; } });
     v.addEventListener('play', sync);
     v.addEventListener('pause', sync);
     v.addEventListener('ended', sync);
@@ -3296,7 +3751,7 @@
       return true;
     }
     if (state.search.open) { closeSearch(); return true; }
-    if (state.route.album || state.route.folder) { goUp(); return true; }
+    if (state.route.album || state.route.folder || state.route.tab === 'limpeza') { goUp(); return true; }
     if (IS_NATIVE && state.route.tab !== 'geral') { go('#/geral'); return true; }
     return false;
   }
@@ -3408,6 +3863,7 @@
       },
       samples: loadSamples,
       hidden: () => go('#/ocultos'),
+      cleanup: () => go('#/limpeza'),
       manage: () => NM.openManageMedia(),
       lock: lockSettings,
       'lock-now': lockEverything,
@@ -3630,9 +4086,10 @@
   }
 
   ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'apagar', '0', 'ok'].forEach((key) => {
-    const label = key === 'apagar' ? '⌫' : key === 'ok' ? 'OK' : key;
+    // Ícone próprio: a fonte do app não tem o símbolo de apagar
+    const label = key === 'apagar' ? icon('i-backspace') : key === 'ok' ? 'OK' : key;
     lui.pad.append(el('button', {
-      class: 'lock-key' + (key === 'ok' ? ' ok' : ''), type: 'button', 'aria-label': { ok: 'Confirmar', back: 'Apagar', del: 'Apagar' }[key] || key,
+      class: 'lock-key' + (key === 'ok' ? ' ok' : ''), type: 'button', 'aria-label': { ok: 'Confirmar', apagar: 'Apagar' }[key] || key,
       onclick: () => {
         if (key === 'ok') return submitLock();
         lui.msg.textContent = '';
@@ -3667,6 +4124,7 @@
   async function setFolderLocks(folders) {
     state.lock = await NM.lock.configure({ folders });
     changed();
+    await cleanupForgetLocked();
   }
 
   async function setupLock({ changing = false } = {}) {
@@ -3830,6 +4288,7 @@
       else render({ keepScroll: true });
     }
     if (!state.lock.appLocked) return;
+    cleanupCancel();
     if (lockJob && lockJob.scope !== 'app') lockJob.finish(false);
     if (!ui.modal.hidden && state.modalCancel) state.modalCancel();
     if (!eui.root.hidden) closeEditor();
@@ -3854,6 +4313,7 @@
         state.meta = new Map(meta.map((m) => [m.id, m]));
         state.folders = folders;
         setItems(media.map((i) => Object.assign(i, { src: 'local' })));
+        if (!IS_NATIVE) state.complete = true;
       })
       .catch(() => toast('Armazenamento indisponível', 'Não foi possível abrir o banco de dados local. As alterações não serão salvas.', 'i-warning', 6000));
 

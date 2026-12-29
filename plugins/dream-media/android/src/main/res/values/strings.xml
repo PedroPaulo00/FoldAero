@@ -15,6 +15,7 @@
     <string name="dv_volume">Volume</string>
     <string name="dv_video">Vídeo</string>
     <string name="dv_play_error">Não foi possível reproduzir este vídeo.</string>
+    <string name="dv_codec_error">Este aparelho não tem o codec de imagem deste vídeo.</string>
     <string name="dv_share">Compartilhar</string>
     <string name="dv_unlock_title">Desbloquear o FoldAero</string>
     <string name="dv_unlock_fallback">Usar PIN ou senha</string>

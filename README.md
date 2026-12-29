@@ -35,11 +35,24 @@ No app nativo, pastas e exclusão alteram os arquivos de verdade:
 O app não acessa a internet: as permissões de rede são retiradas no manifesto, e só compartilhar envia um arquivo, pelo
 app que a pessoa escolher. Os dados do app ficam fora do backup do Android e da transferência entre aparelhos.
 
+## Limpeza Inteligente
+
+Em Álbuns ou no Menu Iniciar. Sugere fotos para excluir: cópias e parecidas, downloads e capturas antigos, borradas,
+escuras ou estouradas, comprovantes antigos (reconhecidos só pelo nome ou pasta) e de baixa resolução. A análise usa
+contas simples sobre miniaturas, no próprio aparelho, sem modelo baixado e sem rede. Guarda apenas números, nunca
+imagens.
+
+Nada é apagado sozinho: a exclusão é sempre escolhida por você e vai para a Lixeira de costume. A Pasta oculta e as
+pastas com bloqueio não são analisadas. Vídeos e GIFs ficam de fora. Testes das contas: `node scripts/test-cleanup.js`.
+
 ## Visualizador
 
 Fotos e vídeos abrem em tela cheia, sem as barras. Um toque mostra ou esconde as barras do app e as do sistema; elas não
 somem sozinhas. O app acompanha a rotação automática do aparelho, em pé e deitado. As cores seguem o tema da galeria. No Android, o vídeo usa o player
 próprio (Media3), com anterior e próximo: tocar troca de vídeo e segurar anda pelo vídeo. No iPhone, o player é o do sistema.
+
+Vídeos `.avi` funcionam no Android com imagem em DivX 4+/Xvid, H.264 ou Motion JPEG (este decodificado pelo próprio app). DivX 3 e
+MS-MPEG4 dependem de um codec que os aparelhos não trazem: o player avisa. O iPhone e o navegador não reproduzem `.avi`.
 
 ## Bloqueio
 

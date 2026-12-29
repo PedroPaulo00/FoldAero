@@ -4,16 +4,16 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_mute.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_seek_thumb_small.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_seek_thumb_small.xml"
-    },
-    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_text_cursor_material.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_text_cursor_material.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\ic_call_decline_low.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-core-1.17.0-9:\\drawable\\ic_call_decline_low.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_seek_thumb_small.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_seek_thumb_small.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_wmp_tab.xml",
@@ -40,12 +40,12 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_pause.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_checkbox_unchecked_mtrl.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\btn_checkbox_unchecked_mtrl.xml"
-    },
-    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_next.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_next.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_checkbox_unchecked_mtrl.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\btn_checkbox_unchecked_mtrl.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_ic_menu_cut_mtrl_alpha.xml",
@@ -54,10 +54,6 @@
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_ic_clear_material.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_ic_clear_material.xml"
-    },
-    {
-        "merged": "com.dreamview.media.dream-media-release-33:/drawable/dv_back_bg.xml",
-        "source": "com.dreamview.media.dream-media-main-34:/drawable/dv_back_bg.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\ic_call_answer.xml",
@@ -78,6 +74,10 @@
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_radio_off_mtrl.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\btn_radio_off_mtrl.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_back_bg.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_back_bg.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_radio_on_mtrl.xml",
@@ -148,24 +148,24 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-core-1.17.0-9:\\drawable\\notification_icon_background.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_btn_borderless_material.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_btn_borderless_material.xml"
-    },
-    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\notification_bg_low.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-core-1.17.0-9:\\drawable\\notification_bg_low.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_btn_borderless_material.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_btn_borderless_material.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_btn_check_material_anim.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_btn_check_material_anim.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_orb.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_orb.xml"
-    },
-    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_checkbox_checked_mtrl.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\btn_checkbox_checked_mtrl.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_orb.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_orb.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\ic_call_decline.xml",
@@ -184,12 +184,12 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_tab_indicator_material.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_orb_big.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_orb_big.xml"
-    },
-    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_wmp_top.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_wmp_top.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_orb_big.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_orb_big.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_ic_menu_selectall_mtrl_alpha.xml",
@@ -240,16 +240,12 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_ic_search_api_material.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_fwd.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_fwd.xml"
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_balloon.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_balloon.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_stop.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_stop.xml"
-    },
-    {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_balloon.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_balloon.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_play.xml",
@@ -284,12 +280,12 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_ic_arrow_drop_right_black_24dp.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_volume.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_volume.xml"
-    },
-    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\exo_rounded_rectangle.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-media3-ui-1.11.1-17:\\drawable\\exo_rounded_rectangle.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_volume.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_volume.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_checkbox_unchecked_to_checked_mtrl_animation.xml",
@@ -310,10 +306,6 @@
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_wmp_curve.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_wmp_curve.xml"
-    },
-    {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_rew.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_rew.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_radio_off_to_on_mtrl_animation.xml",

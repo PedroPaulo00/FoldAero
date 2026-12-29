@@ -4,6 +4,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -31,8 +32,13 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.Renderer;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import androidx.media3.ui.PlayerView;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -76,6 +82,7 @@ public class PlayerActivity extends AppCompatActivity {
     private final Runnable hideNotice = () -> findViewById(R.id.dv_notice).setVisibility(View.GONE);
 
     private ExoPlayer player;
+    private boolean pictureChecked;
     private PlayerView videoView;
     private WindowInsetsControllerCompat systemBars;
     private LinearLayout top, bottom, seekRow, capsule;
@@ -336,7 +343,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         // Pede o foco de áudio e pausa se o fone for desconectado
         AudioAttributes audio = new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build();
-        player = new ExoPlayer.Builder(this).setAudioAttributes(audio, true).setHandleAudioBecomingNoisy(true).build();
+        player = new ExoPlayer.Builder(this, new Renderers(this)).setAudioAttributes(audio, true).setHandleAudioBecomingNoisy(true).build();
         videoView.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override
@@ -346,10 +353,16 @@ public class PlayerActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onMediaItemTransition(MediaItem item, int reason) {
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) pictureChecked = false;
+            }
+
+            @Override
             public void onPlaybackStateChanged(int state) {
                 buffering.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 refreshPlayState();
                 updateProgress();
+                if (state == Player.STATE_READY || state == Player.STATE_ENDED) warnIfNoPicture();
             }
 
             @Override
@@ -366,6 +379,32 @@ public class PlayerActivity extends AppCompatActivity {
         player.setPlayWhenReady(resumePlaying);
         player.prepare();
         updateProgress();
+    }
+
+    /** Os decodificadores do aparelho e, depois deles, o de Motion JPEG do próprio app. */
+    @OptIn(markerClass = UnstableApi.class)
+    private static final class Renderers extends DefaultRenderersFactory {
+
+        Renderers(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void buildVideoRenderers(Context context, int extensionMode, MediaCodecSelector selector, boolean fallback,
+                Handler handler, VideoRendererEventListener listener, long joiningMs, ArrayList<Renderer> out) {
+            super.buildVideoRenderers(context, extensionMode, selector, fallback, handler, listener, joiningMs, out);
+            out.add(new MjpegRenderer(handler, listener));
+        }
+    }
+
+    /** Sem o codec da imagem o Media3 não acusa erro: tocaria só o som, ou nada, com a tela preta. */
+    @OptIn(markerClass = UnstableApi.class)
+    private void warnIfNoPicture() {
+        if (pictureChecked || player == null) return;
+        pictureChecked = true;
+        if (player.getCurrentTracks().isTypeSupported(C.TRACK_TYPE_VIDEO, true)) return;
+        showNotice(getString(R.string.dv_codec_error));
+        setControlsVisible(true, true);
     }
 
     private void releasePlayer() {

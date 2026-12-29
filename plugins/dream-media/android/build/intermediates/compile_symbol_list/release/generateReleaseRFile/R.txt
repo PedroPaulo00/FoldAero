@@ -74,6 +74,7 @@ int id dv_video 0x0
 int id dv_volume 0x0
 int layout dv_player 0x0
 int string dv_back 0x0
+int string dv_codec_error 0x0
 int string dv_mute 0x0
 int string dv_next 0x0
 int string dv_pause 0x0

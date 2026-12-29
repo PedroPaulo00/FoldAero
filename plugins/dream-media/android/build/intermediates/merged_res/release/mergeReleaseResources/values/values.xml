@@ -640,6 +640,7 @@
     <string name="confirm_device_credential_password">Use password</string>
     <string name="default_error_msg">Unknown error</string>
     <string name="dv_back">Voltar</string>
+    <string name="dv_codec_error">Este aparelho não tem o codec de imagem deste vídeo.</string>
     <string name="dv_mute">Desativar o som</string>
     <string name="dv_next">Próximo vídeo. Segure para avançar</string>
     <string name="dv_pause">Pausar</string>

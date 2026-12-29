@@ -75,6 +75,7 @@ id dv_video
 id dv_volume
 layout dv_player
 string dv_back
+string dv_codec_error
 string dv_mute
 string dv_next
 string dv_pause

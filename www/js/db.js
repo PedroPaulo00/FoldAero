@@ -2,10 +2,12 @@
 //   media   — arquivos importados no navegador (Blob + metadados)
 //   meta    — favorito/lixeira das mídias da galeria do aparelho (app nativo)
 //   folders — pastas criadas pelo usuário
+//   analysis — medidas da Limpeza Inteligente (números, sem imagens)
+//   ignored  — itens que a Limpeza Inteligente não deve mais sugerir
 const DB = (() => {
   const NAME = 'dreamview';
-  const VERSION = 2;
-  const STORES = ['media', 'meta', 'folders'];
+  const VERSION = 3;
+  const STORES = ['media', 'meta', 'folders', 'analysis', 'ignored'];
   let dbPromise = null;
 
   function open() {
@@ -18,7 +20,12 @@ const DB = (() => {
           if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
         });
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        // Outra aba com uma versão mais nova do app: libera o banco para ela atualizar
+        db.onversionchange = () => { db.close(); dbPromise = null; };
+        resolve(db);
+      };
       req.onerror = () => reject(req.error);
       req.onblocked = () => reject(new Error('IndexedDB bloqueado por outra aba'));
     });
