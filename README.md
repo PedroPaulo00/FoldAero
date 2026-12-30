@@ -127,6 +127,20 @@ ou substituir o original (JPEG e PNG); os dados da câmera e o local são mantid
 JPEG só a marca de orientação muda, sem recomprimir a imagem. Em Detalhes, "Corrigir data" grava a data no próprio arquivo (JPEG, PNG
 e WebP). No iPhone, só a cópia editada está disponível.
 
+## Widgets
+
+No Android, "Widgets" no Menu Iniciar (abaixo de "Escolher tema") põe uma foto, um vídeo ou um GIF na tela inicial, em 1×1, 2×1, 2×2 ou
+4×2; depois, as bordas se arrastam para mudar o tamanho. Dá para escolher o encaixe (preencher ou ajustar), o fundo (transparente, vidro de
+qualquer cor, branco ou preto), o zoom, a posição e o brilho glossy. PNG e GIF transparentes continuam transparentes. Tocar no widget abre a mídia
+no app; para configurar de novo, use a tela "Widgets" ou o toque longo na tela inicial.
+
+O Android não toca vídeo em widgets: o app grava até 60 quadros prontos (`WidgetRenderer.java`) e a tela inicial os alterna. Por isso o vídeo
+repete um trecho de até 6 segundos, sem som. O vidro é uma cor translúcida, sem desfocar o papel de parede. As contas do desenho se repetem na
+prévia (`www/js/widgets.js`): mude as duas juntas.
+
+Itens da Pasta oculta e de pastas bloqueadas não podem ser usados. Se a foto for excluída, ocultada ou trancada, o widget se esvazia; quando isso
+acontece por outro app, na próxima vez que o FoldAero for aberto. Não há widgets no iPhone nem no navegador.
+
 ## Bloqueio
 
 PIN, senha ou biometria, para abrir o app, para cada pasta e para a Pasta oculta. O verificador fica em um arquivo

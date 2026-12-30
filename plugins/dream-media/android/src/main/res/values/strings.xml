@@ -52,4 +52,12 @@
     <string name="dv_level_brightness">Brilho %1$d%%</string>
     <string name="dv_unlock_title">Desbloquear o FoldAero</string>
     <string name="dv_unlock_fallback">Usar PIN ou senha</string>
+    <string name="dv_widget_about">Foto, vídeo ou GIF com moldura Aero</string>
+    <string name="dv_widget_setup">Toque para escolher</string>
+    <string name="dv_widget_wait">Preparando…</string>
+    <string name="dv_widget_missing">Arquivo não encontrado</string>
+    <string name="dv_widget_1x1">FoldAero 1×1</string>
+    <string name="dv_widget_2x1">FoldAero 2×1</string>
+    <string name="dv_widget_2x2">FoldAero 2×2</string>
+    <string name="dv_widget_4x2">FoldAero 4×2</string>
 </resources>

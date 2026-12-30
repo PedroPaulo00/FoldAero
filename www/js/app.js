@@ -15,7 +15,7 @@
     { id: 'pink', label: 'Rosa', bar: '#c8417f', dot: 'linear-gradient(135deg, #ffd3e6, #d94c8e)' },
     { id: 'green', label: 'Verde', bar: '#2e7d32', dot: 'linear-gradient(135deg, #cdf2b4, #2e7d32)' }
   ];
-  const TABS = { geral: 'Geral', albuns: 'Álbuns', favoritos: 'Favoritos', lixeira: 'Lixeira', ocultos: 'Pasta oculta', limpeza: 'Limpeza Inteligente' };
+  const TABS = { geral: 'Geral', albuns: 'Álbuns', favoritos: 'Favoritos', lixeira: 'Lixeira', ocultos: 'Pasta oculta', limpeza: 'Limpeza Inteligente', widgets: 'Widgets' };
   const MAX_SHARE = 200; // acima disso o Android pode recusar a lista de arquivos
   const MAX_WIDE_COLS = 14;
   const FAVORITE_BATCH = 500; // o Android recusa pedidos grandes demais
@@ -153,7 +153,7 @@
   /* ======================= Dados e caches ======================= */
 
   // Toda mudança de dados incrementa a versão e invalida as listas memorizadas
-  function changed() { state.version++; }
+  function changed() { state.version++; guardWidgets(); }
 
   function setItems(items) {
     state.items = items;
@@ -219,7 +219,7 @@
   };
   const KINDS = { '': 'Tudo', image: 'Fotos', video: 'Vídeos', gif: 'GIFs', shot: 'Capturas de tela' };
   // A Lixeira segue a ordem de exclusão, e a Limpeza tem a própria organização
-  const sortable = () => state.route.tab !== 'lixeira' && state.route.tab !== 'limpeza';
+  const sortable = () => !['lixeira', 'limpeza', 'widgets'].includes(state.route.tab);
   const sortKey = () => (sortable() && SORTS[state.sort] ? state.sort : 'new');
   const filtering = () => sortable() && !!(state.filter.kind || (state.filter.fav && state.route.tab !== 'favoritos'));
 
@@ -274,7 +274,7 @@
     const { tab, album, folder } = state.route;
     return memo(`list:${tab}:${album || ''}:${folder || ''}`, () => {
       if (tab === 'lixeira') return trashed();
-      if (tab === 'limpeza') return [];
+      if (tab === 'limpeza' || tab === 'widgets') return [];
       if (tab === 'ocultos') return hiddenItems();
       if (tab === 'favoritos') return active().filter((i) => i.favorite);
       if (folder) { const f = folderById(folder); return f ? folderItems(f) : []; }
@@ -1942,6 +1942,42 @@
     toast('Cor da pasta', color ? `"${name}" está com a nova cor.` : `"${name}" voltou à cor padrão.`, 'i-palette');
   }
 
+  /* ======================= Widgets da tela inicial ======================= */
+
+  const WIDGET_CHECK_MS = 600;
+  let widgetTimer = 0;
+  const studio = NM && NM.widgets ? window.WidgetStudio({
+    NM, el, icon, dialog, toast, plural, byId, active, displayName, hexToHsl, hslToHex, thumbSrc: (it) => thumbSrc(it), fullSrc: (it) => fullSrc(it),
+    colors: FOLDER_COLORS,
+    isLocked: (album) => state.lock.folders.includes(album), // mesmo com a pasta aberta agora
+    rerender: () => { if (state.route.tab === 'widgets') render({ keepScroll: true }); },
+    commands: () => { if (state.route.tab === 'widgets') renderCommandbar(); },
+    refreshed: () => { if (state.route.tab === 'widgets') render({ keepScroll: true }); }
+  }) : null;
+
+  // Só com a galeria inteira lida: antes disso, uma foto ausente pode apenas não ter chegado ainda
+  function guardWidgets() {
+    if (!IS_NATIVE || !NM.widgets || state.pick) return;
+    clearTimeout(widgetTimer);
+    widgetTimer = setTimeout(() => {
+      if (studio && state.complete && !state.loading && state.access === 'granted') studio.check().catch(() => {});
+    }, WIDGET_CHECK_MS);
+  }
+
+  // A pessoa tocou num widget vazio ou pediu para configurá-lo na tela inicial
+  async function editFromIntent() {
+    const id = await NM.widgets.takeEdit().catch(() => null);
+    if (id == null) return;
+    await refreshLock();
+    if (state.lock.appLocked && !(await askUnlock({ scope: 'app', cancelable: false }))) return;
+    if (!ui.modal.hidden && state.modalCancel) state.modalCancel();
+    if (!eui.root.hidden) closeEditor();
+    if (!ui.viewer.hidden) hideViewer();
+    await studio.refresh();
+    go('#/widgets');
+    studio.open(id);
+  }
+
   /* ======================= Roteamento ======================= */
 
   function parseRoute() {
@@ -1975,7 +2011,8 @@
 
   function onRoute() {
     const r = parseRoute();
-    if (r.tab === 'limpeza' && state.pick) return go('#/geral');
+    if ((r.tab === 'limpeza' || r.tab === 'widgets') && state.pick) return go('#/geral');
+    if (r.tab === 'widgets' && !studio) return go('#/geral');
     if (r.folder && !state.loading) {
       const f = folderById(r.folder);
       if (!f) return go('#/albuns');
@@ -2016,7 +2053,7 @@
     go(a.getAttribute('href'));
   });
 
-  const goUp = () => go('#/albuns');
+  const goUp = () => go(state.route.tab === 'widgets' ? '#/geral' : '#/albuns');
 
   /* ======================= Renderização ======================= */
 
@@ -2041,7 +2078,7 @@
     const spot = keepScroll ? gridSpot() : null;
 
     document.querySelectorAll('.task').forEach((t) => t.classList.toggle('active', t.dataset.tab === (tab === 'limpeza' ? 'albuns' : tab)));
-    ui.back.disabled = !(state.route.album || state.route.folder || tab === 'limpeza');
+    ui.back.disabled = !(state.route.album || state.route.folder || tab === 'limpeza' || tab === 'widgets');
     renderBreadcrumb();
     renderTaskbarBadges();
 
@@ -2068,6 +2105,7 @@
     else if (needsAccess()) renderAccess();
     else if (tab === 'albuns' && !state.route.album && !state.route.folder) renderAlbums();
     else if (tab === 'limpeza') renderCleanup(minCount);
+    else if (tab === 'widgets') studio.render(ui.content);
     else if (!list.length) { renderFilterStrip(); renderEmpty(); }
     else {
       renderFilterStrip();
@@ -2656,6 +2694,10 @@
     bar.innerHTML = '';
     bar.classList.toggle('selecting', state.selecting);
     if (tab === 'limpeza') return renderCleanupCommands(bar);
+    if (tab === 'widgets') {
+      if (!state.loading && !needsAccess()) studio.commands(bar, cmd);
+      return;
+    }
     const isTrash = tab === 'lixeira';
     const list = state.loading || needsAccess() ? [] : currentList();
     const f = folder && folderById(folder);
@@ -2808,6 +2850,11 @@
     }
     if (tab === 'limpeza') {
       ui.statusbar.innerHTML = `${icon('i-cleanup')}${state.cleanup.list.length ? plural(state.cleanup.list.length, 'item', 'itens') : 'Limpeza Inteligente'}`;
+      return;
+    }
+    if (tab === 'widgets') {
+      const n = studio.count();
+      ui.statusbar.innerHTML = `${icon('i-photos')}${n ? `${plural(n, 'widget', 'widgets')} na tela inicial` : 'Nenhum widget na tela inicial'}`;
       return;
     }
     if (tab === 'albuns' && !album && !folder) {
@@ -5451,6 +5498,7 @@
       samples: loadSamples,
       hidden: () => go('#/ocultos'),
       cleanup: () => go('#/limpeza'),
+      widgets: () => go('#/widgets'),
       manage: () => NM.openManageMedia(),
       lock: lockSettings,
       'lock-now': lockEverything,
@@ -5937,7 +5985,15 @@
     if (IS_NATIVE && !state.pick) {
       NM.onOpenIntent(openFromIntent);
       NM.onChange(galleryChanged);
+      if (studio) {
+        $('#start-widgets').hidden = false;
+        NM.widgets.onChange(() => studio.refresh().catch(() => {}));
+        NM.widgets.onEdit(editFromIntent);
+        await studio.refresh().catch(() => {});
+        guardWidgets();
+      }
       await openFromIntent();
+      if (studio) await editFromIntent().catch(() => {});
     }
     // Sem await: abandonar um diálogo (do app ou do sistema) não pode travar a inicialização
     if (IS_NATIVE) firstRun().catch(() => {});

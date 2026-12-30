@@ -6,6 +6,7 @@ window.NativeMedia = (() => {
   const plugin = cap.registerPlugin('DreamMedia');
   const appPlugin = cap.registerPlugin('App');
   const android = cap.getPlatform() === 'android';
+  const widgetPlugin = android ? cap.registerPlugin('FoldWidgets') : null;
 
   // Conta as alterações em andamento: a atualização automática espera elas terminarem
   let writing = 0;
@@ -293,6 +294,16 @@ window.NativeMedia = (() => {
     unhide: (items, exporting) => write('unhide', { ids: items.map((i) => i.nid), export: !!exporting }),
     deleteHidden: (items) => write('deleteHidden', { ids: items.map((i) => i.nid) }),
     takeOpenIntent: android ? async () => (await plugin.takeOpenIntent()).open || null : null,
+    // Widgets da tela inicial (só Android)
+    widgets: android ? {
+      list: () => widgetPlugin.list(),
+      save: (id, look) => widgetPlugin.save({ id, look }),
+      pin: (size, look) => widgetPlugin.pin({ size, look }),
+      clear: (ids) => widgetPlugin.clear({ ids }),
+      async takeEdit() { const { id } = await widgetPlugin.takeEdit(); return id == null ? null : id; },
+      onChange(fn) { widgetPlugin.addListener('change', fn); },
+      onEdit(fn) { widgetPlugin.addListener('edit', fn); }
+    } : null,
     get writing() { return writing > 0; },
     // Só no Android: a galeria do aparelho mudou (foto nova, download, exclusão em outro app)
     onChange(fn) { if (android) plugin.addListener('mediaChanged', fn); },

@@ -47,5 +47,62 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <!-- Widgets da tela inicial, um por tamanho -->
+        <receiver
+            android:name="com.dreamview.media.AeroWidget$Size1x1"
+            android:exported="false"
+            android:label="@string/dv_widget_1x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dv_widget_1x1" />
+        </receiver>
+        <receiver
+            android:name="com.dreamview.media.AeroWidget$Size2x1"
+            android:exported="false"
+            android:label="@string/dv_widget_2x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dv_widget_2x1" />
+        </receiver>
+        <receiver
+            android:name="com.dreamview.media.AeroWidget$Size2x2"
+            android:exported="false"
+            android:label="@string/dv_widget_2x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dv_widget_2x2" />
+        </receiver>
+        <receiver
+            android:name="com.dreamview.media.AeroWidget$Size4x2"
+            android:exported="false"
+            android:label="@string/dv_widget_4x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dv_widget_4x2" />
+        </receiver>
+        <activity
+            android:name="com.dreamview.media.WidgetSetupActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name="com.dreamview.media.WidgetRenderJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- A tela inicial é outro app e lê daqui os quadros prontos; o endereço é aleatório e não há listagem -->
+        <provider
+            android:name="com.dreamview.media.WidgetFrames"
+            android:authorities="${applicationId}.widgetframes"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
     </application>
 </manifest>
