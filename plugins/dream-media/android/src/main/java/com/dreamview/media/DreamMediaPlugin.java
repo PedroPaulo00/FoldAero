@@ -81,6 +81,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -138,6 +139,8 @@ public class DreamMediaPlugin extends Plugin {
     };
 
     private static final long CHANGE_GROUP_MS = 700;
+    /** O Android recusa pedidos de confirmação com itens demais. */
+    private static final int REQUEST_MAX = 2000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable tellChange = () -> {
@@ -220,6 +223,17 @@ public class DreamMediaPlugin extends Plugin {
         bridge.executeOnMainThread(() -> {
             pendingResult = onResult;
             senderLauncher.launch(new IntentSenderRequest.Builder(sender).build());
+        });
+    }
+
+    /** Uma confirmação por parte. Uma recusa encerra: as partes já aceitas continuam valendo. */
+    private void askInParts(List<Uri> uris, Function<List<Uri>, PendingIntent> request, Consumer<Boolean> done) {
+        int size = Math.min(REQUEST_MAX, uris.size());
+        PendingIntent pi = request.apply(new ArrayList<>(uris.subList(0, size)));
+        askSystem(pi.getIntentSender(), (code) -> {
+            if (code != Activity.RESULT_OK) done.accept(false);
+            else if (size == uris.size()) done.accept(true);
+            else askInParts(uris.subList(size, uris.size()), request, done);
         });
     }
 
@@ -754,7 +768,7 @@ public class DreamMediaPlugin extends Plugin {
                 byte[] bytes = Base64.decode(data, Base64.DEFAULT);
                 JSObject r = Build.VERSION.SDK_INT >= 29 ? saveModern(bytes, name, mime, near) : saveLegacy(bytes, name, mime, near);
                 call.resolve(r);
-            } catch (Exception e) {
+            } catch (Exception | OutOfMemoryError e) {
                 call.reject("Não foi possível salvar: " + e.getMessage());
             }
         });
@@ -1185,8 +1199,7 @@ public class DreamMediaPlugin extends Plugin {
             return;
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            PendingIntent pi = MediaStore.createDeleteRequest(getContext().getContentResolver(), uris);
-            askSystem(pi.getIntentSender(), (code) -> done.accept(code == Activity.RESULT_OK));
+            askInParts(uris, (part) -> MediaStore.createDeleteRequest(getContext().getContentResolver(), part), done);
             return;
         }
         deleteDirect(uris, done);
@@ -1241,8 +1254,8 @@ public class DreamMediaPlugin extends Plugin {
             resolveDeleted(call, true);
             return;
         }
-        PendingIntent pi = MediaStore.createTrashRequest(getContext().getContentResolver(), uris, call.getBoolean("value", true));
-        askSystem(pi.getIntentSender(), (code) -> resolveDeleted(call, code == Activity.RESULT_OK));
+        boolean value = call.getBoolean("value", true);
+        askInParts(uris, (part) -> MediaStore.createTrashRequest(getContext().getContentResolver(), part, value), (ok) -> resolveDeleted(call, ok));
     }
 
     /** Android 12+: tela do sistema que dispensa a confirmação a cada mover ou excluir. */
@@ -1282,9 +1295,8 @@ public class DreamMediaPlugin extends Plugin {
             return;
         }
         if (Build.VERSION.SDK_INT >= 30 && !uris.isEmpty()) {
-            PendingIntent pi = MediaStore.createWriteRequest(getContext().getContentResolver(), uris);
-            askSystem(pi.getIntentSender(), (code) -> {
-                if (code == Activity.RESULT_OK) executor.execute(() -> applyMoves(call, items, 0, 0, new JSArray()));
+            askInParts(uris, (part) -> MediaStore.createWriteRequest(getContext().getContentResolver(), part), (ok) -> {
+                if (ok) executor.execute(() -> applyMoves(call, items, 0, 0, new JSArray()));
                 else resolveMoved(call, 0, new JSArray(), true);
             });
             return;

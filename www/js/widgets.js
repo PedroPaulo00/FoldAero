@@ -100,6 +100,12 @@ window.WidgetStudio = (app) => {
     media = null;
   }
 
+  // Fora da aba, a prévia não fica com o vídeo aberto nem com o GIF na memória
+  function leave() {
+    dropMedia();
+    ui = null;
+  }
+
   function loadMedia() {
     const it = itemOf(edit.look);
     const key = it ? it.id + ':' + it.mod : '';
@@ -392,5 +398,5 @@ window.WidgetStudio = (app) => {
     await refresh();
   }
 
-  return { render, commands, refresh, check, open, count: () => info.items.length };
+  return { render, leave, paint, commands, refresh, check, open, count: () => info.items.length };
 };

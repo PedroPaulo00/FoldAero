@@ -1,5 +1,5 @@
 // Service worker: cache do "shell" do app para funcionar offline
-const CACHE = 'foldaero-v19';
+const CACHE = 'foldaero-v20';
 const SHELL = [
   './',
   './index.html',
@@ -48,8 +48,11 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        // Erro ou trecho de arquivo não pode ocupar o lugar da cópia boa
+        if (res.status === 200) {
+          const copy = res.clone();
+          e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {}));
+        }
         return res;
       })
       .catch(() => caches.match(e.request))

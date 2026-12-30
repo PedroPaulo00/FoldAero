@@ -361,7 +361,6 @@ svg { width: 24px; height: 24px; flex: none; }
 .cmd.danger { color: #c4321b; }
 :root[data-theme="dark"] .cmd.danger { color: #ff7a63; }
 /* Cancelar seleção e Escolher: botões Aero destacados, sempre com texto */
-.cmd.accept { border-color: var(--btn-hover-border); background: var(--btn-hover); }
 .cmd.cancel, .cmd.accept {
   gap: 6px;
   margin-right: 4px;
@@ -373,6 +372,7 @@ svg { width: 24px; height: 24px; flex: none; }
   font-weight: 600;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .6), 0 1px 2px rgba(0, 0, 0, .18);
 }
+.cmd.accept { border-color: var(--btn-hover-border); background: var(--btn-hover); }
 :root[data-theme="dark"] .cmd.cancel, :root[data-theme="dark"] .cmd.accept { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12), 0 1px 2px rgba(0, 0, 0, .6); }
 .cmd.cancel svg, .cmd.accept svg { width: 22px; height: 22px; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .3)); }
 .cmd.cancel:active {
@@ -962,6 +962,7 @@ svg { width: 24px; height: 24px; flex: none; }
   transition: transform .25s ease;
 }
 .slide video { background: #000; }
+.slide .hint { position: absolute; inset: 0; }
 .slide-note { display: none; flex-direction: column; align-items: center; gap: 8px; max-width: 300px; padding: 20px; color: #fff; text-align: center; font-size: 13px; pointer-events: none; }
 .slide-note svg { width: 64px; height: 64px; }
 .slide-note b { font-size: 16px; font-weight: 400; }
@@ -1996,6 +1997,7 @@ html.pick-single .tile .check { display: none; }
   background: linear-gradient(180deg, #dcdcdc, #f4f4f4);
   overflow: hidden;
 }
+:root[data-theme="dark"] .progress { border-color: #4a5560; background: linear-gradient(180deg, #14181d, #272e36); }
 .progress span { display: block; width: 0; height: 100%; background: linear-gradient(180deg, #c9f7b8 0%, #63d63a 45%, #2fb514 52%, #6fdc4a 100%); }
 /* Na Limpeza as ações de seleção mantêm o texto também no celular */
 #commandbar .cmd.labeled svg + span { display: inline; }

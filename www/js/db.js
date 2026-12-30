@@ -25,11 +25,13 @@ const DB = (() => {
         const db = req.result;
         // Outra aba com uma versão mais nova do app: libera o banco para ela atualizar
         db.onversionchange = () => { db.close(); dbPromise = null; };
+        db.onclose = () => { dbPromise = null; }; // o navegador pode fechar o banco por conta própria
         resolve(db);
       };
       req.onerror = () => reject(req.error);
       req.onblocked = () => reject(new Error('IndexedDB bloqueado por outra aba'));
     });
+    dbPromise.catch(() => { dbPromise = null; }); // a próxima operação tenta abrir de novo
     return dbPromise;
   }
 

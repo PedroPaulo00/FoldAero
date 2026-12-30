@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.8';
+  const APP_VERSION = '2.0';
   const GITHUB_URL = 'https://github.com/PedroPaulo00/FoldAero';
   const TRASH_DAYS = 30;
   const CHUNK = 72;
@@ -96,11 +96,12 @@
 
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const fmtDate = (t) => new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const fmtDuration = (s) => {
-    if (!s || !isFinite(s)) return '';
-    s = Math.round(s);
-    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  const fmtClock = (s) => {
+    s = Math.max(0, Math.round(s) || 0);
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
   };
+  const fmtDuration = (s) => (s && isFinite(s) ? fmtClock(s) : '');
   const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const fmtSize = (b) => {
     if (b < 1024) return `${b} B`;
@@ -153,15 +154,29 @@
   /* ======================= Dados e caches ======================= */
 
   // Toda mudança de dados incrementa a versão e invalida as listas memorizadas
-  function changed() { state.version++; guardWidgets(); }
+  const memoStore = new Map();
+  function changed() {
+    state.version++;
+    memoStore.clear(); // senão as listas antigas ficam na memória até serem pedidas de novo
+    guardWidgets();
+  }
 
   function setItems(items) {
     state.items = items;
     state.index = new Map(items.map((i) => [i.id, i]));
     changed();
+    pruneSelection();
   }
 
-  const memoStore = new Map();
+  // O que saiu desta lista (excluído, restaurado ou trancado) não pode continuar marcado: uma ação o atingiria sem ser visto
+  function pruneSelection() {
+    const inTrash = state.route.tab === 'lixeira';
+    state.selected.forEach((id) => {
+      const i = byId(id);
+      if (!i || !!i.deletedAt !== inTrash || (i.src !== 'hidden' && lockedAlbum(i.album))) state.selected.delete(id);
+    });
+  }
+
   function memo(name, fn) {
     const m = memoStore.get(name);
     if (m && m.v === state.version) return m.val;
@@ -205,7 +220,14 @@
     state.folders.forEach((f) => f.items.forEach((id) => map.set(id, `${map.get(id) || ''} ${f.name}`)));
     return map;
   });
-  const searchText = (i) => normalize(`${i.name || ''} ${i.album || ''} ${foldersOf().get(i.id) || ''} ${TYPE_WORDS[i.type]}${isShot(i) ? ' captura capturas de tela screenshot screenshots' : ''}${places.on ? ` ${(places.of.get(i.id) || {}).words || ''}` : ''}`);
+  const searchTexts = () => memo('searchTexts', () => new Map());
+  function searchText(i) {
+    const known = searchTexts();
+    let text = known.get(i.id);
+    if (text === undefined) known.set(i.id, text = searchWords(i));
+    return text;
+  }
+  const searchWords = (i) => normalize(`${i.name || ''} ${i.album || ''} ${foldersOf().get(i.id) || ''} ${TYPE_WORDS[i.type]}${isShot(i) ? ' captura capturas de tela screenshot screenshots' : ''}${places.on ? ` ${(places.of.get(i.id) || {}).words || ''}` : ''}`);
 
   const byName = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
   // Itens sem nome ou sem tamanho conhecido ficam no fim, em qualquer sentido
@@ -838,6 +860,7 @@
     toast('Importando…', `Preparando ${plural(fresh.length, 'item', 'itens')}.`, 'i-import', 0);
 
     const added = [];
+    let failed = false;
     try {
       let batch = [];
       for (let n = 0; n < fresh.length; n++) {
@@ -863,15 +886,19 @@
         if (type === 'video') Object.assign(item, await videoThumb(f));
         else if (type === 'image') Object.assign(item, await imageThumb(f));
         batch.push(item);
-        added.push(item);
         if (batch.length >= 20 || n === fresh.length - 1) {
           await DB.putMany('media', batch);
+          added.push(...batch); // só o que foi gravado: o resto sumiria ao reabrir
           batch = [];
           toast('Importando…', `${n + 1} de ${fresh.length} itens copiados.`, 'i-import', 0);
         }
       }
     } catch (e) {
-      toast('Falha na importação', 'Não foi possível copiar todos os arquivos (talvez falte espaço).', 'i-warning', 5000);
+      failed = true;
+    }
+    if (failed && !added.length) {
+      toast('Falha na importação', 'Não foi possível copiar os arquivos (talvez falte espaço).', 'i-warning', 5000);
+      return;
     }
     if (!added.length && !skipped) return;
     setItems([...state.items, ...added]);
@@ -879,6 +906,10 @@
     if (folder && added.length) await addToFolder(folder, added.map((i) => i.id), { quiet: true });
     render({ keepScroll: true });
     const extra = skipped ? ` ${plural(skipped, 'item já existia e foi ignorado', 'itens já existiam e foram ignorados')}.` : '';
+    if (failed) {
+      toast('Importação incompleta', `${added.length} de ${plural(fresh.length, 'item foi copiado', 'itens foram copiados')}. Talvez falte espaço.${extra}`, 'i-warning', 5000);
+      return;
+    }
     toast('Importação concluída', `${plural(added.length, 'item adicionado', 'itens adicionados')} à galeria.${extra}`, 'i-info');
   }
 
@@ -919,7 +950,8 @@
     });
     // Remove marcações de mídias que não existem mais no aparelho (só com a lista completa)
     if (complete) {
-      const stale = [...state.meta.keys()].filter((k) => !ids.has(k));
+      // No acesso limitado, uma foto fora da escolha atual ainda existe: as marcações dela ficam guardadas
+      const stale = state.access !== 'granted' ? [] : [...state.meta.keys()].filter((k) => !ids.has(k));
       if (stale.length) {
         stale.forEach((k) => state.meta.delete(k));
         DB.remove('meta', stale).catch(() => {});
@@ -948,9 +980,16 @@
         await NM.init();
         syncManageItem();
         if (state.access === 'granted' || state.access === 'limited') {
-          const sig = signature();
-          await loadDevice();
-          if (sig !== signature() || before !== state.access) render({ keepScroll: true });
+          const version = state.version;
+          const { items } = await NM.list();
+          if (!force && state.complete && (state.version !== version || NM.writing)) {
+            galleryChanged(); // algo mudou enquanto lia: esta lista já pode estar velha
+          } else if (state.complete && before === state.access && sameDevice(items)) {
+            lastScan = Date.now();
+          } else {
+            applyDevice(items, true);
+            render({ keepScroll: true });
+          }
         } else if (before !== state.access) {
           state.complete = false;
           cleanupCancel();
@@ -966,8 +1005,6 @@
     })();
     return scanning;
   }
-
-  const signature = () => state.items.length + ':' + state.items.reduce((a, i) => (a + (i.mod || 0) + i.date + (i.deletedAt ? 1 : 0) + (i.sysFav ? 7 : 0)) % 1e12, 0);
 
   /* ---------- Atualização automática ---------- */
 
@@ -1004,7 +1041,6 @@
         lastScan = Date.now();
         if (sameDevice(items)) return;
         applyDevice(items, true);
-        state.selected.forEach((id) => { if (!byId(id)) state.selected.delete(id); });
         render({ keepScroll: true });
       } catch (e) { /* tenta de novo no próximo aviso ou na volta ao app */ } finally {
         scanning = null;
@@ -1090,6 +1126,7 @@
       return;
     }
     await syncLockState().catch(() => {});
+    if (document.visibilityState !== 'visible') return; // saiu de novo: a capa fica
     lui.cover.hidden = true;
     if (!ui.viewer.hidden) syncSystemBars();
     if (view.inPlayer) {
@@ -1315,6 +1352,10 @@
     if (!name) return null;
     if (/[\\/:*?"<>|]/.test(name) || /^\.+$/.test(name)) {
       toast('Nome inválido', 'O nome não pode conter: \\ / : * ? " < > |', 'i-warning');
+      return null;
+    }
+    if (IS_NATIVE && name.startsWith('.')) {
+      toast('Nome inválido', 'O Android esconde pastas cujo nome começa com ponto.', 'i-warning');
       return null;
     }
     const lower = (s) => s.toLocaleLowerCase('pt-BR');
@@ -1570,12 +1611,14 @@
     if (!to || to === name) return;
     const items = albumItems(name);
     const oldDirs = [...new Set(items.map((i) => i.path).filter(Boolean))];
+    let left = false; // sobrou algo na pasta antiga
     toast('Renomeando…', `Movendo ${plural(items.length, 'item', 'itens')} para "${to}".`, 'i-rename', 0);
     try {
       if (NM.android) {
         const r = await NM.move(items.map((item) => ({ item, path: renamedPath(item, to) })), to);
         if (r.cancelled) { ui.balloon.hidden = true; return; }
-        if ((r.failed || []).length) toast('Concluído em parte', `${plural(r.failed.length, 'item não pôde', 'itens não puderam')} ser movidos.`, 'i-warning', 5000);
+        left = !!(r.failed || []).length;
+        if (left) toast('Concluído em parte', `${plural(r.failed.length, 'item não pôde', 'itens não puderam')} ser movidos.`, 'i-warning', 5000);
         else ui.balloon.hidden = true;
       } else {
         if (!(await NM.renameAlbum(name, to))) { ui.balloon.hidden = true; return; }
@@ -1586,7 +1629,7 @@
         record.name = to;
         await saveFolders([record]);
       }
-      if (state.lock.folders.includes(name)) await setFolderLocks(state.lock.folders.map((n) => (n === name ? to : n)));
+      if (state.lock.folders.includes(name)) await setFolderLocks(state.lock.folders.flatMap((n) => (n !== name ? [n] : left ? [name, to] : [to])));
       await loadDevice();
       if (NM.removeEmptyDirs) await NM.removeEmptyDirs(oldDirs).catch(() => {});
     } catch (e) {
@@ -1594,11 +1637,6 @@
       return;
     }
     movePrefs('a:' + name, 'a:' + to);
-    if (state.albumColors[name]) {
-      state.albumColors[to] = state.albumColors[name];
-      delete state.albumColors[name];
-      store.set('dv-album-colors', JSON.stringify(state.albumColors));
-    }
     go(`#/albuns/a/${encodeURIComponent(to)}`);
   }
 
@@ -1631,8 +1669,6 @@
     });
     if (!ok || !(await moveToTrash(items.map((i) => i.id), { ask: false }))) return;
     movePrefs('a:' + name);
-    delete state.albumColors[name];
-    store.set('dv-album-colors', JSON.stringify(state.albumColors));
     if (state.lock.folders.includes(name)) await setFolderLocks(state.lock.folders.filter((n) => n !== name));
     const record = recordOf(name);
     if (record) {
@@ -1792,7 +1828,12 @@
       ok: 'Excluir'
     });
     if (!ok) return false;
-    await NM.deleteHidden(list);
+    try {
+      await NM.deleteHidden(list);
+    } catch (e) {
+      toast('Não foi possível excluir', 'Os itens continuam na Pasta oculta.', 'i-warning');
+      return false;
+    }
     await loadHidden();
     return true;
   }
@@ -1972,6 +2013,7 @@
     if (state.lock.appLocked && !(await askUnlock({ scope: 'app', cancelable: false }))) return;
     if (!ui.modal.hidden && state.modalCancel) state.modalCancel();
     if (!eui.root.hidden) closeEditor();
+    view.fromIntent = false; // fechar a foto que outro app abriu não pode minimizar o FoldAero agora
     if (!ui.viewer.hidden) hideViewer();
     await studio.refresh();
     go('#/widgets');
@@ -2100,6 +2142,7 @@
         state.selected.forEach((id) => { if (!shown.has(id)) state.selected.delete(id); });
       }
     }
+    if (studio && tab !== 'widgets') studio.leave();
     const list = currentList();
     if (state.loading) ui.content.append(el('div', { class: 'empty' }, `${icon('i-photos')}<p>Carregando a galeria…</p>`));
     else if (needsAccess()) renderAccess();
@@ -2712,6 +2755,7 @@
       const n = state.selected.size;
       const ids = () => [...state.selected];
       const every = list.length ? everyItem() : []; // com as fotos que estão dentro das rajadas
+      const full = n > 0 && every.every((i) => state.selected.has(i.id));
       if (state.pick) {
         bar.append(cmd('Cancelar', 'i-close', () => finishPick([]), { cls: 'cancel' }));
         if (state.pick.multiple) bar.append(el('span', { class: 'cmd-label' }, `${n}<span class="cmd-label-long"> ${n === 1 ? 'selecionado' : 'selecionados'}</span>`));
@@ -2726,8 +2770,8 @@
           if (back) go(hrefOf(back));
         }, { cls: 'cancel' }),
         el('span', { class: 'cmd-label' }, `${n}<span class="cmd-label-long"> ${n === 1 ? 'selecionado' : 'selecionados'}</span>`),
-        cmd(n === every.length ? 'Nenhum' : 'Todos', n ? 'i-select' : 'i-select-off', () => {
-          if (n === every.length) state.selected.clear();
+        cmd(full ? 'Nenhum' : 'Todos', n ? 'i-select' : 'i-select-off', () => {
+          if (full) state.selected.clear();
           else every.forEach((i) => state.selected.add(i.id));
           syncSelection();
         }),
@@ -2936,6 +2980,12 @@
     if (to && albumPrefs.cover[from]) albumPrefs.cover[to] = albumPrefs.cover[from];
     delete albumPrefs.cover[from];
     savePrefs();
+    if (!from.startsWith('a:')) return;
+    const color = state.albumColors[from.slice(2)];
+    if (!color) return;
+    if (to) state.albumColors[to.slice(2)] = color;
+    delete state.albumColors[from.slice(2)];
+    store.set('dv-album-colors', JSON.stringify(state.albumColors));
   }
 
   function setOrganizing(on) {
@@ -3414,6 +3464,11 @@
   ui.content.addEventListener('error', markThumb, true);
   ui.content.addEventListener('load', markThumb, true);
   ui.content.addEventListener('pointerdown', (e) => {
+    if (press) clearTimeout(press.timer);
+    if (!e.isPrimary) { // segundo dedo: é uma pinça, e não um toque longo
+      if (press && !press.long) press = null;
+      return;
+    }
     const t = e.target.closest('.tile');
     if (!t || e.button > 0 || (state.pick && !state.pick.multiple)) return;
     press = {
@@ -3560,7 +3615,7 @@
   /* ======================= Visualizador ======================= */
 
   const MAX_ZOOM = 6;
-  const view = { list: [], index: 0, zoom: 1, rot: 0, panX: 0, panY: 0, show: null, trash: false, hiddenView: false, external: false, fromIntent: false, dirty: false, autoplay: false, chrome: false, repeat: false, muted: false, volume: 1, speed: 1, seeking: false };
+  const view = { list: [], index: 0, zoom: 1, rot: 0, panX: 0, panY: 0, show: false, trash: false, hiddenView: false, external: false, fromIntent: false, dirty: false, autoplay: false, chrome: false, repeat: false, muted: false, volume: 1, speed: 1, seeking: false };
 
   /* ---------- Barras: ocultas ao abrir, alternadas só pelo toque ---------- */
 
@@ -3628,6 +3683,7 @@
     document.documentElement.classList.remove('viewing');
     setChrome(false);
     clearStage();
+    ahead = [];
     if (view.dirty) render({ keepScroll: true });
     // Volta para a foto que estava aberta, ou para onde o foco estava
     if (shown) revealItem(shown.id);
@@ -3878,10 +3934,25 @@
     }).catch(() => toast('Não foi possível reproduzir', 'O vídeo não pôde ser aberto.', 'i-warning'));
   }
 
+  // Lê a próxima e a anterior antes da hora: ao deslizar, a foto aparece logo
+  const AHEAD_MAX = 30 * 1048576;
+  let ahead = [];
+  function readAhead() {
+    if (!IS_NATIVE) return; // no navegador os arquivos já estão no próprio app
+    ahead = [1, -1].map((d) => view.list[view.index + d]).filter((i) => i && i.type === 'image' && i.size < AHEAD_MAX).map((i) => {
+      const url = fullSrc(i);
+      if (!url) return null;
+      const img = new Image();
+      img.src = url;
+      return img;
+    });
+  }
+
   function showSlide(dir = 0) {
     const it = current();
     if (!it) return closeViewer();
     clearTimeout(tapTimer);
+    armSlide();
     view.zoom = 1; view.rot = 0; view.panX = 0; view.panY = 0; view.original = false; view.seeking = false;
     const slide = el('div', { class: 'slide' });
     let media;
@@ -3901,7 +3972,18 @@
         bindVideo(media, slide);
       } else {
         media = el('img', { alt: displayName(it), draggable: 'false' });
-        media.addEventListener('load', () => slide.classList.remove('broken'));
+        // Até a foto chegar, a miniatura que a grade já tinha ocupa o lugar dela
+        const small = full && it.src !== 'local' && NM.android && thumbSrc(it);
+        const hint = small ? el('img', { class: 'poster hint', src: small, alt: '', draggable: 'false' }) : null;
+        if (hint) {
+          hint.onerror = () => hint.remove();
+          slide.append(hint);
+        }
+        media.addEventListener('load', () => {
+          slide.classList.remove('broken');
+          if (hint) hint.remove();
+          if (slide.isConnected) readAhead();
+        });
         slide.append(el('div', { class: 'slide-note', role: 'alert' }, `${icon('i-warning')}<b>Não foi possível abrir esta foto</b><span>O arquivo pode estar danificado ou em um formato que este aparelho não abre.</span>`));
         // Formato que o aparelho não decodifica: fica a prévia gerada pelo sistema
         media.addEventListener('error', () => {
@@ -4111,11 +4193,6 @@
   const SEEK_STEP = 10;
   const SEEK_MAX = 1000;
 
-  const fmtClock = (s) => {
-    s = Math.max(0, Math.round(s) || 0);
-    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
-    return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-  };
   const fillRange = (input) => input.style.setProperty('--fill', `${(input.value - input.min) / (input.max - input.min) * 100}%`);
 
   function bindVideo(v, slide) {
@@ -4477,9 +4554,9 @@
           toast('Imagem muito grande', 'Este aparelho não consegue girar esta foto sem reduzi-la.', 'i-warning', 5000);
           return;
         }
-        const blob = await canvasFile(turnCanvas(c, degrees / 90, false), it.mime || it.blob.type);
-        if (it.src === 'local') await replaceBlob(it, blob);
-        else if (!(await NM.overwrite(it, await blobToBase64(blob)))) return;
+        const turned = turnCanvas(c, degrees / 90, false);
+        if (it.src === 'local') await replaceBlob(it, await canvasFile(turned, it.mime || it.blob.type));
+        else if (!(await NM.overwrite(it, await canvasBase64(turned, it.mime)))) return;
       }
       await reloadChanged(it);
       toast('Giro salvo', 'A foto agora abre nesta posição em todos os apps.', 'i-rotate');
@@ -4492,13 +4569,24 @@
   }
   $('#v-saverot').addEventListener('click', saveRotation);
 
+  // Cada foto fica o tempo inteiro na tela, mesmo depois de a pessoa trocar com o dedo
+  const SLIDE_MS = 3500;
+  let slideTimer = 0;
+  function armSlide() {
+    clearTimeout(slideTimer);
+    if (!view.show) return;
+    slideTimer = setTimeout(() => {
+      const it = current();
+      // No navegador, vídeos avançam ao terminar; foto ampliada ou com o dedo em cima espera
+      if ((it && it.type === 'video' && !IS_NATIVE) || view.zoom > 1 || gest) armSlide();
+      else go1(1, true);
+    }, SLIDE_MS);
+  }
+
   function toggleSlideshow() {
     if (view.show) return stopSlideshow();
-    view.show = setInterval(() => {
-      const it = current();
-      if (it && it.type === 'video' && !IS_NATIVE) return; // no navegador, vídeos avançam ao terminar
-      go1(1, true);
-    }, 3500);
+    view.show = true;
+    armSlide();
     renderViewerBar();
     toast('Apresentação de slides', 'Toque no botão central para pausar.', 'i-slideshow');
     // Se a apresentação começa num vídeo já terminado, avança na hora
@@ -4508,8 +4596,8 @@
 
   function stopSlideshow() {
     if (!view.show) return;
-    clearInterval(view.show);
-    view.show = null;
+    clearTimeout(slideTimer);
+    view.show = false;
     if (!ui.viewer.hidden) renderViewerBar();
   }
 
@@ -4907,8 +4995,17 @@
     return c;
   }
 
+  const canvasType = (mime) => (/png/i.test(mime) ? 'image/png' : 'image/jpeg');
   function canvasFile(c, mime) {
-    return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('canvas'))), /png/i.test(mime) ? 'image/png' : 'image/jpeg', 0.95));
+    return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('canvas'))), canvasType(mime), 0.95));
+  }
+
+  // O plugin recebe a imagem em base64. toBlob espera a tela ficar ociosa e pode levar segundos; toDataURL sai na hora
+  async function canvasBase64(c, mime) {
+    await new Promise((resolve) => setTimeout(resolve, 60)); // o aviso "Salvando…" aparece antes
+    const url = c.toDataURL(canvasType(mime), 0.95);
+    if (!url.startsWith(`data:${canvasType(mime)}`)) throw new Error('canvas'); // grande demais para o aparelho
+    return url.slice(url.indexOf(',') + 1);
   }
 
   /* ---------- Desfazer por etapas ---------- */
@@ -4953,7 +5050,10 @@
     stopSlideshow();
     try {
       const url = (it.src !== 'local' && await NM.hires(it)) || fullSrc(it) || await NM.loadFull(it);
-      const { c, reduced } = editCanvas(await loadImage(url));
+      const img = await loadImage(url);
+      const now = current();
+      if (ui.viewer.hidden || !now || now.id !== it.id) return; // a pessoa saiu desta foto enquanto ela carregava
+      const { c, reduced } = editCanvas(img);
       Object.assign(ed, { item: it, orig: c, src: c, crop: { x: 0, y: 0, w: c.width, h: c.height }, ratio: 'free', out: null, adj: { b: 0, c: 0, s: 0 }, turn: 0, flip: false, reduced, steps: [], at: 0 });
       ed.steps = [ed.steps0 = JSON.stringify(editState())];
       if (reduced) toast('Imagem muito grande', `Editando em ${c.width} × ${c.height} px, o limite deste aparelho.`, 'i-info', 5000);
@@ -5199,13 +5299,6 @@
     commitStep();
   }
 
-  const blobToBase64 = (blob) => new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(',')[1]);
-    r.onerror = reject;
-    r.readAsDataURL(blob);
-  });
-
   async function askHowToSave() {
     const list = el('div', { class: 'pick-list' });
     const res = dialog({ title: 'Salvar', icon: 'i-crop', body: list, buttons: [{ label: 'Cancelar', value: null }] });
@@ -5220,6 +5313,15 @@
       ok: 'Substituir', cancel: 'Cancelar'
     });
     return ok ? how : null;
+  }
+
+  // WebP e AVIF podem ter transparência, que o JPEG trocaria por preto
+  function hasAlpha(canvas) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(canvas, 0, 0, 64, 64);
+    return g.getImageData(0, 0, 64, 64).data.some((v, i) => i % 4 === 3 && v < 250);
   }
 
   async function saveEdit() {
@@ -5239,17 +5341,18 @@
       g.imageSmoothingQuality = 'high';
       g.drawImage(ed.src, ed.crop.x, ed.crop.y, ed.crop.w, ed.crop.h, 0, 0, o.w, o.h);
       applyAdjust(c);
-      const png = /png/i.test(it.mime || '') || /\.png$/i.test(it.name);
+      const png = /png/i.test(it.mime || '') || /\.png$/i.test(it.name) || (!/jpe?g/i.test(it.mime || '') && hasAlpha(c));
       const mime = png ? 'image/png' : 'image/jpeg';
-      const blob = await new Promise((r) => c.toBlob(r, mime, 0.95));
+      const device = it.src === 'device';
+      const out = await (device ? canvasBase64 : canvasFile)(c, mime).catch(() => null);
       c.width = c.height = 0;
-      if (!blob) {
+      if (!out) {
         toast('Não foi possível salvar', 'A imagem ficou grande demais para este aparelho.', 'i-warning');
         return;
       }
       if (replace) {
-        if (it.src === 'local') await replaceBlob(it, blob);
-        else if (!(await NM.overwrite(it, await blobToBase64(blob)))) { ui.balloon.hidden = true; return; }
+        if (!device) await replaceBlob(it, out);
+        else if (!(await NM.overwrite(it, out))) { ui.balloon.hidden = true; return; }
         closeEditor();
         await reloadChanged(it);
         toast('Foto substituída', `"${displayName(it)}" agora é a versão editada.`, 'i-crop');
@@ -5257,11 +5360,10 @@
       }
       const base = (it.name || 'imagem').replace(/\.[^.]+$/, '');
       const name = `${base}_editada.${png ? 'png' : 'jpg'}`;
-      if (it.src === 'device') {
-        const data = await blobToBase64(blob);
+      if (device) {
         let saved;
         try {
-          saved = await NM.save(data, name, mime, it, state.lock.folders.includes(it.album));
+          saved = await NM.save(out, name, mime, it, state.lock.folders.includes(it.album));
         } catch (e) {
           if (e.code !== 'PROTECTED') throw e;
           ui.balloon.hidden = true;
@@ -5272,14 +5374,14 @@
             ok: 'Salvar', cancel: 'Cancelar'
           });
           if (!ok) return;
-          saved = await NM.save(data, name, mime, it);
+          saved = await NM.save(out, name, mime, it);
         }
         closeEditor();
         await rescan(true, true);
         toast('Cópia salva', `"${saved.name || name}" foi adicionada à galeria.`, 'i-crop');
       } else {
         closeEditor();
-        await importFiles([new File([blob], name, { type: mime, lastModified: Date.now() })], { album: it.album, dateFn: () => Date.now() });
+        await importFiles([new File([out], name, { type: mime, lastModified: Date.now() })], { album: it.album, dateFn: () => Date.now() });
       }
       view.dirty = true;
     } catch (e) {
@@ -5351,6 +5453,7 @@
     layoutEditor();
     clampPan();
     applyTransform();
+    if (studio) studio.paint();
     if (!ui.viewer.hidden) syncFilm();
   });
 
@@ -5409,6 +5512,7 @@
   // Caixa de diálogo genérica; resolve com o valor do botão (ou null ao cancelar)
   function dialog({ title, icon: ico = 'i-info', message = '', detail = '', body = null, buttons }) {
     stopSlideshow(); // senão a foto avança e a resposta vale para outro item
+    if (!ui.modal.hidden && state.modalCancel) state.modalCancel(); // quem esperava a janela anterior recebe "cancelar"
     let resolve;
     const promise = new Promise((r) => (resolve = r));
     const opener = document.activeElement;
@@ -5918,6 +6022,7 @@
     const before = state.lock;
     await refreshLock();
     if (!before.foldersLocked && state.lock.foldersLocked) {
+      pruneSelection();
       await loadHidden().catch(() => {});
       if (!ui.viewer.hidden && (view.hiddenView || view.list.some((i) => lockedAlbum(i.album)))) hideViewer();
       if (lockedRoute(state.route)) go(state.route.tab === 'ocultos' ? '#/geral' : '#/albuns');
@@ -5970,7 +6075,10 @@
           const [first] = await Promise.all([NM.list(FIRST_PAGE), dbJob]);
           applyDevice(first.items, first.complete);
           // Fase 2: o resto da galeria chega em segundo plano
-          if (!first.complete) rest = NM.list();
+          if (!first.complete) {
+            rest = NM.list();
+            rest.catch(() => {}); // a falha é tratada mais abaixo, onde o resultado é esperado
+          }
         }
       } catch (e) {
         toast('Falha ao ler a galeria', 'Não foi possível acessar as fotos do aparelho.', 'i-warning', 5000);

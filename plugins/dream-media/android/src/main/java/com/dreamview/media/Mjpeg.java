@@ -14,6 +14,12 @@ final class Mjpeg {
         "696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5" +
         "c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9fa";
 
+    private static final byte[] TABLES = new byte[STANDARD_TABLES.length() / 2];
+
+    static {
+        for (int i = 0; i < TABLES.length; i++) TABLES[i] = (byte) Integer.parseInt(STANDARD_TABLES.substring(i * 2, i * 2 + 2), 16);
+    }
+
     private Mjpeg() {}
 
     /** Devolve o próprio vetor quando o quadro já está completo. */
@@ -29,11 +35,10 @@ final class Mjpeg {
     }
 
     private static byte[] withTables(byte[] jpeg, int size, int at) {
-        int extra = STANDARD_TABLES.length() / 2;
-        byte[] out = new byte[size + extra];
+        byte[] out = new byte[size + TABLES.length];
         System.arraycopy(jpeg, 0, out, 0, at);
-        for (int i = 0; i < extra; i++) out[at + i] = (byte) Integer.parseInt(STANDARD_TABLES.substring(i * 2, i * 2 + 2), 16);
-        System.arraycopy(jpeg, at, out, at + extra, size - at);
+        System.arraycopy(TABLES, 0, out, at, TABLES.length);
+        System.arraycopy(jpeg, at, out, at + TABLES.length, size - at);
         return out;
     }
 }

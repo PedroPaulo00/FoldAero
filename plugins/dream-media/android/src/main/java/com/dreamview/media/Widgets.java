@@ -67,7 +67,7 @@ final class Widgets {
         }
     }
 
-    /** { look: aparência e mídia, rev, token, frames, interval, w, h, failed } ou null se ainda não foi configurado. */
+    /** { look: aparência e mídia, rev, drawn: rev já desenhada, token, frames, interval, w, h, failed } ou null se ainda não foi configurado. */
     static synchronized JSONObject record(Context context, int id) {
         return read(context, "w" + id);
     }
@@ -89,6 +89,14 @@ final class Widgets {
         JSONObject record = record(context, id);
         prefs(context).edit().remove("w" + id).commit();
         if (record != null) deleteFrames(context, record.optString("token"));
+    }
+
+    /** O sistema encerrou o app no meio do desenho: a escolha está guardada, mas ainda não apareceu. */
+    static boolean unfinished(Context context, int id) {
+        JSONObject record = record(context, id);
+        if (record == null) return false;
+        if (!record.has("drawn")) return record.optInt("frames") == 0 && !record.optBoolean("failed");
+        return !record.optString("rev").equals(record.optString("drawn"));
     }
 
     static void clear(Context context, int id) {
@@ -226,7 +234,7 @@ final class Widgets {
                 }
                 String old = now.optString("token");
                 try {
-                    now.put("failed", result == null).put("w", dp[0]).put("h", dp[1]);
+                    now.put("failed", result == null).put("drawn", rev).put("w", dp[0]).put("h", dp[1]);
                     now.put("token", result == null ? "" : token).put("frames", result == null ? 0 : result.frames).put("interval", result == null ? 0 : result.interval);
                 } catch (JSONException e) {
                     return 0;

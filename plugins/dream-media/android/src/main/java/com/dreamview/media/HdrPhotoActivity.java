@@ -82,7 +82,7 @@ public class HdrPhotoActivity extends AppCompatActivity {
                 int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
                 if (side > MAX_SIDE) decoder.setTargetSampleSize((side + MAX_SIDE - 1) / MAX_SIDE);
             });
-        } catch (IOException | OutOfMemoryError e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
             Log.w("FoldAero", "foto HDR não aberta", e);
         }
         Bitmap ready = bmp;

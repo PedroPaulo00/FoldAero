@@ -35,7 +35,10 @@ public abstract class AeroWidget extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
-        for (int id : ids) Widgets.show(context, id);
+        for (int id : ids) {
+            Widgets.show(context, id);
+            if (Widgets.unfinished(context, id)) WidgetRenderJob.schedule(context, id, 0);
+        }
     }
 
     /** Chega ao colocar o widget e a cada vez que a pessoa arrasta as bordas dele. */

@@ -103,7 +103,7 @@ public class PlayerActivity extends AppCompatActivity {
     private static final String EXTERNAL_SUBTITLE = "foldaero-legenda";
     private static final float[] SPEEDS = { 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f };
     /** Proporções que o Android aceita na janela flutuante. */
-    private static final double FLOAT_MAX_RATIO = 2.39;
+    private static final double FLOAT_MAX_RATIO = 2.39, FLOAT_MIN_RATIO = 0.42;
     private static final long LEVEL_MS = 700;
     private static final float GESTURE_SPAN = 0.7f; // fração da altura que percorre de 0 a 100%
     private static final int GESTURE_EDGE_DP = 40;
@@ -892,7 +892,7 @@ public class PlayerActivity extends AppCompatActivity {
     private PictureInPictureParams floatParams() {
         VideoSize size = player == null ? VideoSize.UNKNOWN : player.getVideoSize();
         double ratio = size.height > 0 && size.width > 0 ? size.width * size.pixelWidthHeightRatio / size.height : 16 / 9.0;
-        ratio = Math.max(1 / FLOAT_MAX_RATIO, Math.min(FLOAT_MAX_RATIO, ratio));
+        ratio = Math.max(FLOAT_MIN_RATIO, Math.min(FLOAT_MAX_RATIO, ratio));
         boolean playing = player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
         String label = getString(playing ? R.string.dv_pause : R.string.dv_play);
         PendingIntent toggle = PendingIntent.getBroadcast(this, 0, new Intent(ACTION_FLOAT_TOGGLE).setPackage(getPackageName()), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
