@@ -26,3 +26,6 @@ ios/build/
 *.log
 .DS_Store
 Thumbs.db
+
+# Preferências do editor de cada pessoa
+.vscode/
