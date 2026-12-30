@@ -90,12 +90,17 @@
             android:src="@drawable/dv_ic_back" />
 
         <!-- Nome do vídeo na aba de vidro azul -->
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="2dp"
+            android:layout_weight="1">
+
         <TextView
             android:id="@+id/dv_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:layout_marginStart="2dp"
             android:background="@drawable/dv_wmp_tab"
             android:ellipsize="end"
             android:paddingStart="14dp"
@@ -108,7 +113,44 @@
             android:singleLine="true"
             android:textColor="#FFFFFF"
             android:textSize="14sp" />
+        </FrameLayout>
+
+        <ImageButton
+            android:id="@+id/dv_float"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/dv_btn_flat"
+            android:contentDescription="@string/dv_float"
+            android:scaleType="center"
+            android:src="@drawable/dv_ic_float" />
+
+        <ImageButton
+            android:id="@+id/dv_options"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/dv_btn_flat"
+            android:contentDescription="@string/dv_options"
+            android:scaleType="center"
+            android:src="@drawable/dv_ic_options" />
     </LinearLayout>
+
+    <!-- Nível de volume ou brilho durante o gesto -->
+    <TextView
+        android:id="@+id/dv_level"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal|top"
+        android:layout_marginTop="96dp"
+        android:background="@drawable/dv_balloon"
+        android:elevation="8dp"
+        android:importantForAccessibility="no"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp"
+        android:textColor="#1B1B1B"
+        android:textSize="15sp"
+        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/dv_bottom"
@@ -263,4 +305,25 @@
                 android:thumb="@drawable/dv_seek_thumb_small" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- Opções: PlayerActivity.fillPanel escreve as linhas -->
+    <ScrollView
+        android:id="@+id/dv_panel"
+        android:layout_width="296dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end|top"
+        android:background="@drawable/dv_balloon"
+        android:elevation="10dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/dv_panel_rows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="10dp" />
+    </ScrollView>
 </FrameLayout>

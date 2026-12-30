@@ -4,10 +4,11 @@
 //   folders — pastas criadas pelo usuário
 //   analysis — medidas da Limpeza Inteligente (números, sem imagens)
 //   ignored  — itens que a Limpeza Inteligente não deve mais sugerir
+//   places   — coordenadas lidas das fotos para a busca por local
 const DB = (() => {
   const NAME = 'dreamview';
-  const VERSION = 3;
-  const STORES = ['media', 'meta', 'folders', 'analysis', 'ignored'];
+  const VERSION = 4;
+  const STORES = ['media', 'meta', 'folders', 'analysis', 'ignored', 'places'];
   let dbPromise = null;
 
   function open() {
@@ -46,6 +47,7 @@ const DB = (() => {
   return {
     all: (store) => tx(store, 'readonly', (s) => s.getAll()),
     putMany: (store, items) => tx(store, 'readwrite', (s) => { items.forEach((i) => s.put(i)); }),
+    clear: (store) => tx(store, 'readwrite', (s) => { s.clear(); }),
     remove: (store, ids) => tx(store, 'readwrite', (s) => { ids.forEach((id) => s.delete(id)); })
   };
 })();

@@ -104,12 +104,12 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_ic_menu_copy_mtrl_am_alpha.xml"
     },
     {
-        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_ic_voice_search_api_material.xml",
-        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_ic_voice_search_api_material.xml"
-    },
-    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_btn_default_mtrl_shape.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_btn_default_mtrl_shape.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_ic_voice_search_api_material.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_ic_voice_search_api_material.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_seekbar_tick_mark_material.xml",
@@ -136,12 +136,20 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-core-1.17.0-9:\\drawable\\notification_bg.xml"
     },
     {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_float_pause.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_float_pause.xml"
+    },
+    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_ic_menu_overflow_material.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_ic_menu_overflow_material.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\icon_background.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-core-splashscreen-1.0.1-26:\\drawable\\icon_background.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_float_play.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_float_play.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\notification_icon_background.xml",
@@ -232,6 +240,10 @@
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\abc_switch_thumb_material.xml"
     },
     {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_float.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_float.xml"
+    },
+    {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_wing.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_wing.xml"
     },
@@ -290,6 +302,10 @@
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\btn_checkbox_unchecked_to_checked_mtrl_animation.xml",
         "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-appcompat-1.8.0-1:\\drawable\\btn_checkbox_unchecked_to_checked_mtrl_animation.xml"
+    },
+    {
+        "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\dv_ic_options.xml",
+        "source": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-main-34:\\drawable\\dv_ic_options.xml"
     },
     {
         "merged": "C:\\Users\\pedro\\.gradle\\daemon\\8.14.6\\com.dreamview.media.dream-media-release-33:\\drawable\\abc_ic_menu_paste_mtrl_am_alpha.xml",

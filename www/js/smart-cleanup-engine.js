@@ -10,7 +10,8 @@ const SmartCleanup = (() => {
 
   const REASONS = {
     exact: 'Cópia idêntica', similar: 'Parecida', oldDownload: 'Download antigo', oldShot: 'Captura antiga',
-    blurry: 'Borrada', dark: 'Muito escura', bright: 'Estourada', receipt: 'Comprovante antigo', lowRes: 'Baixa resolução'
+    blurry: 'Borrada', dark: 'Muito escura', bright: 'Estourada', receipt: 'Comprovante antigo', lowRes: 'Baixa resolução',
+    bigVideo: 'Vídeo grande'
   };
 
   let metrics = null; // Map id -> registro do cache
@@ -21,7 +22,7 @@ const SmartCleanup = (() => {
   const pause = () => new Promise((r) => setTimeout(r));
   const sizeOf = (it) => it.size || (it.blob && it.blob.size) || 0;
   const keyOf = (it) => [M.ALGO, sizeOf(it), it.mod || 0, it.w || 0, it.h || 0].join('|');
-  const usable = (it) => it && it.type === 'image' && !it.deletedAt && !it.trashed && (it.src === 'local' || it.src === 'device');
+  const usable = (it) => it && (it.type === 'image' || it.type === 'video') && !it.deletedAt && !it.trashed && (it.src === 'local' || it.src === 'device');
   const fresh = (it) => { const m = metrics.get(it.id); return m && m.key === keyOf(it) ? m : null; };
 
   async function open() {
@@ -136,8 +137,9 @@ const SmartCleanup = (() => {
   // source(item): Blob ou URL da miniatura; full: true quando ela é o próprio original
   //   -> { data, full }
   // bytes(item): ArrayBuffer do arquivo original, para conferir cópias idênticas (opcional)
+  // sha(item): SHA-256 de um vídeo sem trazer o arquivo para a memória (opcional)
   // prepare(itens): chamado antes de cada lote (o iPhone gera as miniaturas aqui)
-  async function scan({ items, allow = () => true, source, bytes = null, prepare = null, onProgress = () => {} }) {
+  async function scan({ items, allow = () => true, source, bytes = null, sha = null, prepare = null, onProgress = () => {} }) {
     cancel();
     const token = { cancelled: false, calc: null };
     running = token;
@@ -176,13 +178,18 @@ const SmartCleanup = (() => {
               if (token.cancelled || !ok(it)) continue;
               const m = await calc.measure(px.img);
               ready.push([it, { id: it.id, key: keyOf(it), ...m, ow: src.full ? px.w : 0, oh: src.full ? px.h : 0 }]);
-            } catch (e) { if (!token.cancelled) failed++; }
+            } catch (e) {
+              if (token.cancelled) continue;
+              // Vídeo sem miniatura ainda pode ser conferido pelo tamanho e pela data
+              if (it.type === 'video') ready.push([it, { id: it.id, key: keyOf(it), hash: null }]);
+              else failed++;
+            }
           }
         }));
         // Também guarda o que ficou pronto antes de um cancelamento, para a próxima varredura continuar daí
         const keep = ready.filter(([it]) => ok(it)).map(([, m]) => m);
         keep.forEach((m) => metrics.set(m.id, m));
-        await save(keep);
+        await save(keep.filter((m) => m.hash));
         check();
         done += todo.slice(k, k + BATCH).length;
         report('measure', done, list.length);
@@ -190,7 +197,7 @@ const SmartCleanup = (() => {
       }
       canvases.forEach((c) => { c.width = c.height = 0; });
 
-      if (bytes && window.crypto && crypto.subtle) await verifyCopies(list.filter(ok), { ok, bytes, check, report });
+      if (bytes && window.crypto && crypto.subtle) await verifyCopies(list.filter(ok), { ok, bytes, sha, check, report });
       report('group', 0, 1);
       const pool = list.filter((it) => ok(it) && fresh(it)).map(lite);
       const plan = M.planGroups(pool, metrics, ignored);
@@ -211,16 +218,17 @@ const SmartCleanup = (() => {
 
   // Só os campos que as regras usam
   const lite = (it) => ({
-    id: it.id, src: it.src, name: it.name, album: it.album, path: it.path, date: it.date, mod: it.mod, w: it.w, h: it.h,
+    id: it.id, type: it.type, duration: it.duration, src: it.src, name: it.name, album: it.album, path: it.path, date: it.date, mod: it.mod, w: it.w, h: it.h,
     size: sizeOf(it), favorite: it.favorite, guessedAlbum: it.guessedAlbum
   });
 
   // Mesmo tamanho em bytes é raro por acaso: só esses arquivos são lidos inteiros
-  async function verifyCopies(list, { ok, bytes, check, report }) {
+  async function verifyCopies(list, { ok, bytes, sha, check, report }) {
+    const outside = (it) => sha && it.type === 'video';
     const bySize = new Map();
     list.forEach((it) => {
       const s = sizeOf(it);
-      if (!s || s > MAX_VERIFY || !fresh(it)) return;
+      if (!s || (s > MAX_VERIFY && !outside(it)) || !fresh(it)) return;
       if (!bySize.has(s)) bySize.set(s, []);
       bySize.get(s).push(it);
     });
@@ -231,9 +239,9 @@ const SmartCleanup = (() => {
       const it = twins[i];
       if (!ok(it)) continue;
       try {
-        const sha = await digest(await bytes(it));
+        const sum = outside(it) ? await sha(it) : await digest(await bytes(it));
         const m = ok(it) && fresh(it);
-        if (m) { m.sha = sha; await save([m]); }
+        if (m) { m.sha = sum; if (m.hash) await save([m]); }
       } catch (e) { /* arquivo ilegível: fica só com a comparação visual */ }
     }
   }
@@ -248,9 +256,9 @@ const SmartCleanup = (() => {
   /* ---------- Resultado ---------- */
 
   // Rápido e sem ler fotos: pode ser chamado a cada exclusão ou troca do prazo
-  // -> { reasons: Map id -> motivos, groups, byCategory: { similar, old, quality, other } (ids), bytes }
+  // -> { reasons: Map id -> motivos, groups, byCategory: { similar, old, quality, big, other } (ids), bytes }
   function results({ items, allow = () => true, days = 60, now = Date.now() }) {
-    const out = { reasons: new Map(), groups: [], byCategory: { similar: [], old: [], quality: [], other: [] }, bytes: 0 };
+    const out = { reasons: new Map(), groups: [], byCategory: { similar: [], old: [], quality: [], big: [], other: [] }, bytes: 0 };
     if (!metrics) return out;
     const list = items.filter((it) => usable(it) && allow(it));
     const index = new Map(list.map((it) => [it.id, it]));

@@ -1,5 +1,5 @@
 // Service worker: cache do "shell" do app para funcionar offline
-const CACHE = 'foldaero-v9';
+const CACHE = 'foldaero-v18';
 const SHELL = [
   './',
   './index.html',
@@ -12,6 +12,10 @@ const SHELL = [
   './js/native.js',
   './js/db.js',
   './js/samples.js',
+  './js/special.js',
+  './js/places.js',
+  './data/cities.txt',
+  './js/panorama.js',
   './js/app.js',
   './js/cleanup-math.js',
   './js/cleanup-worker.js',

@@ -7,6 +7,13 @@ window.NativeMedia = (() => {
   const appPlugin = cap.registerPlugin('App');
   const android = cap.getPlatform() === 'android';
 
+  // Conta as alterações em andamento: a atualização automática espera elas terminarem
+  let writing = 0;
+  async function write(method, options) {
+    writing++;
+    try { return await plugin[method](options); } finally { writing--; }
+  }
+
   // Nomes das pastas do sistema no estilo do app
   const ALBUMS = {
     Camera: 'Câmera', DCIM: 'Câmera', '100ANDRO': 'Câmera',
@@ -57,7 +64,8 @@ window.NativeMedia = (() => {
       path: r.path || '',
       trashed: !!r.trashed,
       expires: (r.expires || 0) * 1000,
-      favorite: false,
+      sysFav: !!r.favorite, // marcado no próprio Android
+      favorite: !!r.favorite,
       deletedAt: null
     };
   }
@@ -171,14 +179,35 @@ window.NativeMedia = (() => {
         queue: queue.map((v) => ({ ...target(v), key: v.id, title: title(v), guarded: guarded(v) }))
       });
     },
+    // SHA-256 calculado pelo plugin; no iPhone a lista não traz o tamanho, então não há o que conferir
+    digest: android ? async (i) => (await plugin.digest({ id: i.nid, type: i.type })).sha : null,
+    // Endereço do arquivo como ele é, sem conversão; aceita leitura por trechos (só Android)
+    rawUrl(i) {
+      if (!android) return null;
+      if (i.src === 'hidden') return `/_dv_hidden/file/${i.nid}`;
+      if (i.src === 'external') return `/_dv_external/file/${i.nid}`;
+      return `/_dv_media/${i.type}/${i.nid}?m=${i.mod}`;
+    },
+    // Map id do aparelho -> 'motion' | 'pano', sem abrir as fotos
+    specials: android ? async () => {
+      const r = await plugin.specials();
+      return new Map([...(r.motion || []).map((id) => [id, 'motion']), ...(r.pano || []).map((id) => [id, 'pano'])]);
+    } : null,
+    // A tela mostra o brilho estendido das fotos Ultra HDR
+    get canHdr() { return !!info.hdr; },
+    showHdr(i, { title, theme, guarded }) {
+      const target = i.src === 'hidden' ? { hidden: i.nid } : i.src === 'external' ? { token: i.nid } : { id: i.nid };
+      return plugin.showHdr({ ...target, title, theme, guarded });
+    },
     // Vídeo em que o player parou, para o visualizador acompanhar
     playerCurrent: android ? async () => (await plugin.playerCurrent()).key || null : async () => null,
     async rename(i, name) {
-      const r = await plugin.rename({ id: i.nid, type: i.type, name });
+      const r = await write('rename', { id: i.nid, type: i.type, name });
       return r.renamed ? r.name : null;
     },
-    async save(base64, name, mime, near) {
-      return plugin.save({ data: base64, name, mime, near: near ? near.nid : undefined });
+    // guarded: o original está em pasta bloqueada; se a cópia só couber fora dela, falha com o código PROTECTED
+    async save(base64, name, mime, near, guarded = false) {
+      return write('save', { data: base64, name, mime, near: near ? near.nid : undefined, guarded });
     },
     thumbUrl(i, size) {
       if (i.src === 'hidden') return android ? `/_dv_hidden/thumb/${i.nid}` : i.thumbFile;
@@ -188,7 +217,8 @@ window.NativeMedia = (() => {
     fullUrl(i) {
       if (i.src === 'hidden') return android ? `/_dv_hidden/file/${i.nid}` + (needsConversion(i) ? '?jpeg=1' : '') : i.file;
       if (i.src === 'external') return `/_dv_external/file/${i.nid}` + (needsConversion(i) ? '?jpeg=1' : '');
-      if (android) return `/_dv_media/${i.type}/${i.nid}` + (needsConversion(i) ? `?jpeg=1&m=${i.mod}` : '');
+      // Com a data de modificação no endereço, uma foto alterada não aparece com a imagem antiga
+      if (android) return `/_dv_media/${i.type}/${i.nid}?m=${i.mod}` + (needsConversion(i) ? '&jpeg=1' : '');
       return fulls.get(i.id) || null;
     },
     // Versão de maior resolução, quando a normal é reduzida; null se a normal já é o original
@@ -202,11 +232,25 @@ window.NativeMedia = (() => {
       return Promise.resolve(needsConversion(i) ? `/_dv_media/${i.type}/${i.nid}?jpeg=1&hi=1&m=${i.mod}` : null);
     },
     share: (items) => plugin.share({ items: items.map((i) => ({ id: i.nid, type: i.type })) }),
+    // Só no Android: papel de parede ou contato ("attach") e edição em outro app ("edit")
+    openWith: android ? (i, mode) => plugin.openWith({ id: i.nid, type: i.type, mode }) : null,
+    secure(on) { if (android) plugin.setSecure({ on }).catch(() => {}); },
+    // Só no Android, e só nos formatos que o app sabe regravar sem perder nada
+    canReplace: (i) => android && i.src === 'device' && /^image\/(jpeg|png)$/i.test(i.mime),
+    canDate: (i) => android && i.src === 'device' && /^image\/(jpeg|png|webp)$/i.test(i.mime),
+    canTurn: (i) => /^image\/jpeg$/i.test(i.mime),
+    async turn(i, degrees) { return !!(await write('rotate', { id: i.nid, degrees, date: i.date })).changed; },
+    async setDate(i, date) { return !!(await write('setDate', { id: i.nid, date })).changed; },
+    async overwrite(i, base64) { return !!(await write('overwrite', { id: i.nid, data: base64, date: i.date })).changed; },
+    get canFavorite() { return !!info.favorites; },
+    async favorite(items, value) {
+      return !!(await write('favorite', { items: items.map((i) => ({ id: i.nid, type: i.type })), value })).done;
+    },
     indexNames: android ? null : indexNames,
     loadThumbs,
     loadFull,
     async remove(items) {
-      const r = await plugin.delete({ items: items.map((i) => ({ id: i.nid, type: i.type })) });
+      const r = await write('delete', { items: items.map((i) => ({ id: i.nid, type: i.type })) });
       return !!r.deleted;
     },
     get pick() { return info.pick || null; },
@@ -218,6 +262,8 @@ window.NativeMedia = (() => {
       await plugin.requestOriginalAccess();
       info = await plugin.info();
     },
+    // Coordenadas gravadas nos arquivos (só Android): [{ id do aparelho, lat, lon }]
+    locations: android ? async (items) => (await plugin.locations({ items: items.map((i) => ({ id: i.nid, type: i.type === 'video' ? 'video' : 'image' })) })).found : null,
     removeEmptyDirs: android ? (paths) => plugin.removeEmptyDirs({ paths }) : null,
     lock: {
       status: () => plugin.lockStatus(),
@@ -233,20 +279,23 @@ window.NativeMedia = (() => {
     get manageSupported() { return !!info.manageSupported; },
     openManageMedia: () => plugin.openManageMedia(),
     async trash(items, value) {
-      const r = await plugin.trash({ items: items.map((i) => ({ id: i.nid, type: i.type })), value });
+      const r = await write('trash', { items: items.map((i) => ({ id: i.nid, type: i.type })), value });
       return !!r.deleted;
     },
-    move: (plan, album) => plugin.move({ items: plan.map((p) => planned(p, album)) }),
-    copy: (plan, album) => plugin.copy({ items: plan.map((p) => planned(p, album)) }),
+    move: (plan, album) => write('move', { items: plan.map((p) => planned(p, album)) }),
+    copy: (plan, album) => write('copy', { items: plan.map((p) => planned(p, album)) }),
     // No iPhone, "Câmera" e "Screenshots" não são álbuns editáveis
     canEditAlbum: (name) => android || (name !== 'Câmera' && name !== 'Screenshots'),
-    async renameAlbum(from, to) { return !!(await plugin.renameAlbum({ from, to })).done; },
-    async deleteAlbum(name) { return !!(await plugin.deleteAlbum({ name })).done; },
-    hide: (items) => plugin.hide({ items: items.map(describe) }),
+    async renameAlbum(from, to) { return !!(await write('renameAlbum', { from, to })).done; },
+    async deleteAlbum(name) { return !!(await write('deleteAlbum', { name })).done; },
+    hide: (items) => write('hide', { items: items.map(describe) }),
     async hiddenList() { return ((await plugin.hiddenList()).items || []).map(toHidden); },
-    unhide: (items, exporting) => plugin.unhide({ ids: items.map((i) => i.nid), export: !!exporting }),
-    deleteHidden: (items) => plugin.deleteHidden({ ids: items.map((i) => i.nid) }),
+    unhide: (items, exporting) => write('unhide', { ids: items.map((i) => i.nid), export: !!exporting }),
+    deleteHidden: (items) => write('deleteHidden', { ids: items.map((i) => i.nid) }),
     takeOpenIntent: android ? async () => (await plugin.takeOpenIntent()).open || null : null,
+    get writing() { return writing > 0; },
+    // Só no Android: a galeria do aparelho mudou (foto nova, download, exclusão em outro app)
+    onChange(fn) { if (android) plugin.addListener('mediaChanged', fn); },
     onOpenIntent(fn) { if (android) plugin.addListener('openIntent', fn); },
     externalItem: (o) => ({
       id: 'x:' + o.token, nid: o.token, src: 'external', type: o.type, mime: o.mime, name: o.name,

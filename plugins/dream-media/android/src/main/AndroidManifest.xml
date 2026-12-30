@@ -11,7 +11,7 @@
     <!-- Android 14+: acesso parcial ("selecionar fotos") -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
-    <!-- Android 10+: só para ler o arquivo intacto; sem ela o sistema zera o GPS gravado na foto -->
+    <!-- Android 10+: ler o arquivo intacto (sem ela o sistema zera o GPS gravado na foto) e a busca por local -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <!-- Desbloquear com digital ou rosto -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -20,8 +20,14 @@
 
     <application>
         <activity
+            android:name="com.dreamview.media.HdrPhotoActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|navigation"
+            android:exported="false"
+            android:theme="@style/DvPlayer.Dark" />
+        <activity
             android:name="com.dreamview.media.PlayerActivity"
             android:exported="false"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|navigation"
             android:theme="@style/DvPlayer.Dark" />
 

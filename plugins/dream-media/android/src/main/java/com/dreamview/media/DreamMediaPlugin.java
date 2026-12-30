@@ -1,5 +1,6 @@
 package com.dreamview.media;
 
+import android.media.MediaMetadataRetriever;
 import android.Manifest;
 import android.app.Activity;
 import android.app.Application;
@@ -13,6 +14,7 @@ import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.PackageManager;
 import android.content.res.AssetFileDescriptor;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
@@ -21,6 +23,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -28,12 +32,14 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.util.Size;
 import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.RequiresApi;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
@@ -57,13 +63,20 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -94,7 +107,9 @@ public class DreamMediaPlugin extends Plugin {
     static final String MEDIA_PREFIX = "_dv_media";
     static final String HIDDEN_PREFIX = "_dv_hidden";
     static final String EXTERNAL_PREFIX = "_dv_external";
+    private static final String SIZE_HEADER = "X-File-Size";
     private static final String HIDDEN_ID = "[0-9a-f-]+";
+    private static final java.util.regex.Pattern ISO_6709 = java.util.regex.Pattern.compile("^([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)");
     private final Map<String, long[]> aviInfo = new ConcurrentHashMap<>();
     private static final String MEDIA_TYPE = "image|gif|video";
     private static final String EXPORT_PATH = "Pictures/FoldAero Exportados/";
@@ -103,8 +118,11 @@ public class DreamMediaPlugin extends Plugin {
     private static final long LOCK_GRACE_MS = 5_000;
 
     private static boolean lifecycleWatched = false;
-    private static int startedActivities = 0;
+    private static final Set<Activity> inFront = Collections.newSetFromMap(new WeakHashMap<>());
     private static long backgroundAt = 0;
+    /** Escolher um arquivo no seletor do Android leva mais que uma troca rápida de app. */
+    private static final long LOCK_PICKER_MS = 120_000;
+    private static boolean pickerOpen = false;
     private static final int THUMB_SIZE = 320;
     private static final int FULL_MAX = 2560;
     private static final int HI_MAX = 8192;
@@ -119,6 +137,23 @@ public class DreamMediaPlugin extends Plugin {
         ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE
     };
 
+    private static final long CHANGE_GROUP_MS = 700;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable tellChange = () -> {
+        changePending = false;
+        notifyListeners("mediaChanged", new JSObject());
+    };
+    private boolean changePending;
+    /** Uma foto gera vários avisos seguidos: o app recebe um por grupo. */
+    private final ContentObserver mediaObserver = new ContentObserver(main) {
+        @Override
+        public void onChange(boolean selfChange) {
+            if (changePending) return;
+            changePending = true;
+            main.postDelayed(tellChange, CHANGE_GROUP_MS);
+        }
+    };
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private ActivityResultLauncher<IntentSenderRequest> senderLauncher;
     private IntConsumer pendingResult;
@@ -131,6 +166,9 @@ public class DreamMediaPlugin extends Plugin {
         bridge.setWebViewClient(new DreamWebViewClient(bridge, this));
         watchLifecycle();
         syncRecents();
+        ContentResolver cr = getContext().getContentResolver();
+        cr.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
+        cr.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver);
         // Com o app fechado, o pedido de abrir um arquivo chega só aqui, e não em handleOnNewIntent
         pendingOpen = parseOpenIntent(getActivity().getIntent());
         executor.execute(() -> {
@@ -149,6 +187,8 @@ public class DreamMediaPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        getContext().getContentResolver().unregisterContentObserver(mediaObserver);
+        main.removeCallbacks(tellChange);
         executor.shutdown();
     }
 
@@ -210,6 +250,8 @@ public class DreamMediaPlugin extends Plugin {
         r.put("systemDeleteConfirm", Build.VERSION.SDK_INT >= 30);
         r.put("canRename", true);
         r.put("trashMode", Build.VERSION.SDK_INT >= 30 ? "system" : "app");
+        r.put("favorites", Build.VERSION.SDK_INT >= 30);
+        r.put("hdr", Build.VERSION.SDK_INT >= 34 && getActivity().getDisplay() != null && getActivity().getDisplay().isHdrSdrRatioAvailable());
         r.put("manageSupported", Build.VERSION.SDK_INT >= 31);
         r.put("canManage", Build.VERSION.SDK_INT >= 31 && MediaStore.canManageMedia(getContext()));
         r.put("originalAccess", Build.VERSION.SDK_INT < 29 || granted(ORIGINAL_PERMISSION));
@@ -244,7 +286,7 @@ public class DreamMediaPlugin extends Plugin {
         checkAccess(call);
     }
 
-    /** Só para ler o arquivo intacto: sem ela o Android zera o GPS gravado na foto. O app não usa esse dado. */
+    /** Para ler o arquivo intacto (sem ela o Android zera o GPS gravado na foto) e para a busca por local. */
     @PluginMethod
     public void requestOriginalAccess(PluginCall call) {
         if (Build.VERSION.SDK_INT < 29 || granted(ORIGINAL_PERMISSION)) {
@@ -257,6 +299,56 @@ public class DreamMediaPlugin extends Plugin {
     @PermissionCallback
     private void originalCallback(PluginCall call) {
         call.resolve();
+    }
+
+    /** Coordenadas gravadas nas fotos e nos vídeos pedidos; quem não tem fica de fora. Nada sai do aparelho. */
+    @PluginMethod
+    public void locations(PluginCall call) {
+        JSArray items = call.getArray("items");
+        if (items == null || lock().appLocked() || !hasAccess()) {
+            call.reject("Sem acesso");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 29 && !granted(ORIGINAL_PERMISSION)) {
+            call.reject("Sem acesso à localização", "DENIED");
+            return;
+        }
+        executor.execute(() -> {
+            JSArray found = new JSArray();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject o = items.optJSONObject(i);
+                if (o == null) continue;
+                try {
+                    String type = o.optString("type");
+                    Uri uri = original(contentUri(type, Long.parseLong(o.optString("id"))));
+                    double[] at = "video".equals(type) ? videoLocation(uri) : photoLocation(uri);
+                    if (at != null) found.put(new JSObject().put("id", o.optString("id")).put("lat", at[0]).put("lon", at[1]));
+                } catch (Exception | OutOfMemoryError e) {
+                    // arquivo ilegível: fica sem local
+                }
+            }
+            call.resolve(new JSObject().put("found", found));
+        });
+    }
+
+    private double[] photoLocation(Uri uri) throws IOException {
+        try (InputStream in = getContext().getContentResolver().openInputStream(uri)) {
+            return in == null ? null : new ExifInterface(in).getLatLong();
+        }
+    }
+
+    /** Os vídeos guardam o local no formato ISO 6709: "+27.5916+086.5640+8850/". */
+    private double[] videoLocation(Uri uri) throws IOException {
+        MediaMetadataRetriever meta = new MediaMetadataRetriever();
+        try (ParcelFileDescriptor file = getContext().getContentResolver().openFileDescriptor(uri, "r")) {
+            if (file == null) return null;
+            meta.setDataSource(file.getFileDescriptor());
+            String text = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION);
+            java.util.regex.Matcher m = text == null ? null : ISO_6709.matcher(text);
+            return m != null && m.find() ? new double[] { Double.parseDouble(m.group(1)), Double.parseDouble(m.group(2)) } : null;
+        } finally {
+            meta.release();
+        }
     }
 
     private Uri original(Uri uri) {
@@ -345,6 +437,7 @@ public class DreamMediaPlugin extends Plugin {
         if (Build.VERSION.SDK_INT >= 30) {
             columns.add("is_trashed");
             columns.add("date_expires");
+            columns.add("is_favorite");
         }
         String[] projection = columns.toArray(new String[0]);
         try (Cursor c = sortedQuery(collection(video), projection, limit)) {
@@ -355,6 +448,7 @@ public class DreamMediaPlugin extends Plugin {
             int dataCol = c.getColumnIndex("_data");
             int trashedCol = c.getColumnIndex("is_trashed");
             int expiresCol = c.getColumnIndex("date_expires");
+            int favoriteCol = c.getColumnIndex("is_favorite");
             String storageRoot = Environment.getExternalStorageDirectory().getAbsolutePath() + "/";
             while (c.moveToNext()) {
                 long id = c.getLong(0);
@@ -380,6 +474,7 @@ public class DreamMediaPlugin extends Plugin {
                     o.put("trashed", true);
                     o.put("expires", expiresCol >= 0 ? c.getLong(expiresCol) : 0);
                 }
+                if (favoriteCol >= 0 && c.getInt(favoriteCol) == 1) o.put("favorite", true);
                 o.put("taken", Math.max(0, taken));
                 o.put("date", taken > 0 ? taken : (modified > 0 ? modified * 1000 : added * 1000));
                 o.put("mod", modified);
@@ -423,7 +518,7 @@ public class DreamMediaPlugin extends Plugin {
             JSArray queue = call.getArray("queue");
             for (int i = 0; queue != null && i < queue.length(); i++) {
                 JSONObject o = queue.getJSONObject(i);
-                items.add(new PlayerQueue.Item(videoUri(o), o.optString("title"), o.optString("key"), o.optBoolean("guarded")));
+                items.add(new PlayerQueue.Item(itemUri(o, "video"), o.optString("title"), o.optString("key"), o.optBoolean("guarded")));
             }
             if (items.isEmpty()) throw new IOException("vídeo indisponível");
             int index = Math.max(0, Math.min(call.getInt("index", 0), items.size() - 1));
@@ -441,7 +536,53 @@ public class DreamMediaPlugin extends Plugin {
         }
     }
 
-    private Uri videoUri(JSONObject o) throws IOException {
+    /** Fotos em movimento e panoramas, pelo índice que o próprio Android mantém: nenhum arquivo é aberto. */
+    @PluginMethod
+    public void specials(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 30 || lock().appLocked() || !hasAccess()) {
+            call.resolve(new JSObject());
+            return;
+        }
+        executor.execute(() -> {
+            JSObject r = new JSObject();
+            r.put("motion", idsWithXmp("%:MotionPhoto=\"1\"%", "%:MotionPhoto>1<%", "%:MicroVideo=\"1\"%", "%:MicroVideo>1<%"));
+            r.put("pano", idsWithXmp("%:ProjectionType=\"equirectangular\"%", "%:ProjectionType>equirectangular<%"));
+            call.resolve(r);
+        });
+    }
+
+    @RequiresApi(30)
+    private JSArray idsWithXmp(String... patterns) {
+        JSArray ids = new JSArray();
+        String where = String.join(" OR ", Collections.nCopies(patterns.length, "xmp LIKE ?"));
+        try (Cursor c = getContext().getContentResolver().query(collection(false), new String[] { "_id" }, where, patterns, null)) {
+            while (c != null && c.moveToNext()) ids.put(c.getString(0));
+        } catch (RuntimeException e) {
+            // aparelho sem esse índice: a foto é reconhecida ao ser aberta
+        }
+        return ids;
+    }
+
+    @PluginMethod
+    public void showHdr(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 34) {
+            call.reject("Sem suporte");
+            return;
+        }
+        try {
+            Intent intent = new Intent(getContext(), HdrPhotoActivity.class);
+            intent.setData(itemUri(call.getData(), "image"));
+            intent.putExtra(PlayerActivity.EXTRA_TITLE, call.getString("title", ""));
+            intent.putExtra(PlayerActivity.EXTRA_GUARDED, call.getBoolean("guarded", false));
+            intent.putExtra(PlayerActivity.EXTRA_THEME, call.getString("theme", "dark"));
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Não foi possível abrir a foto");
+        }
+    }
+
+    private Uri itemUri(JSONObject o, String type) throws IOException {
         String hidden = o.optString("hidden");
         if (!hidden.isEmpty() && hidden.matches(HIDDEN_ID)) {
             if (lock().hiddenLocked()) throw new IOException("pasta bloqueada");
@@ -450,10 +591,28 @@ public class DreamMediaPlugin extends Plugin {
         String token = o.optString("token");
         if (!token.isEmpty()) {
             Uri uri = externals.get(token);
-            if (uri == null) throw new IOException("vídeo indisponível");
+            if (uri == null) throw new IOException("item indisponível");
             return uri;
         }
-        return contentUri("video", Long.parseLong(o.optString("id")));
+        return contentUri(type, Long.parseLong(o.optString("id")));
+    }
+
+    /** Impressão digital do arquivo, para a Limpeza conferir cópias sem levar um vídeo inteiro à memória da página. */
+    @PluginMethod
+    public void digest(PluginCall call) {
+        executor.execute(() -> {
+            try (InputStream in = getContext().getContentResolver().openInputStream(contentUri(call.getString("type", "image"), Long.parseLong(call.getString("id", ""))))) {
+                if (in == null) throw new IOException("sem acesso");
+                java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+                byte[] buf = new byte[256 * 1024];
+                for (int n; (n = in.read(buf)) > 0;) sha.update(buf, 0, n);
+                StringBuilder hex = new StringBuilder();
+                for (byte b : sha.digest()) hex.append(String.format("%02x", b));
+                call.resolve(new JSObject().put("sha", hex.toString()));
+            } catch (Exception e) {
+                call.reject("Não foi possível ler o arquivo");
+            }
+        });
     }
 
     @PluginMethod
@@ -476,6 +635,18 @@ public class DreamMediaPlugin extends Plugin {
             bars.setAppearanceLightNavigationBars(lightNav);
             if (on) bars.hide(WindowInsetsCompat.Type.systemBars());
             else bars.show(WindowInsetsCompat.Type.systemBars());
+            call.resolve();
+        });
+    }
+
+    /** Pasta oculta na tela: sem capturas nem gravação, e a miniatura nos apps recentes fica em branco. */
+    @PluginMethod
+    public void setSecure(PluginCall call) {
+        boolean on = call.getBoolean("on", false);
+        Activity activity = getActivity();
+        bridge.executeOnMainThread(() -> {
+            if (on) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
             call.resolve();
         });
     }
@@ -572,7 +743,13 @@ public class DreamMediaPlugin extends Plugin {
             call.reject("Imagem vazia");
             return;
         }
+        boolean guarded = call.getBoolean("guarded", false);
         executor.execute(() -> {
+            // Original de pasta bloqueada e a cópia só cabe fora dela: quem decide é a pessoa
+            if (guarded && relativePathOf(near) == null) {
+                call.reject("Pasta protegida", "PROTECTED");
+                return;
+            }
             try {
                 byte[] bytes = Base64.decode(data, Base64.DEFAULT);
                 JSObject r = Build.VERSION.SDK_INT >= 29 ? saveModern(bytes, name, mime, near) : saveLegacy(bytes, name, mime, near);
@@ -666,6 +843,235 @@ public class DreamMediaPlugin extends Plugin {
         return r;
     }
 
+    /* ======================= Alterar o próprio arquivo ======================= */
+
+    /** Mantidos ao substituir uma foto. O ExifInterface não informa quais existem: a lista é explícita. */
+    private static final String[] KEPT_TAGS = {
+        ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+        ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_LENS_MAKE, ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_APERTURE_VALUE, ExifInterface.TAG_MAX_APERTURE_VALUE,
+        ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_SHUTTER_SPEED_VALUE, ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+        ExifInterface.TAG_EXPOSURE_MODE, ExifInterface.TAG_EXPOSURE_PROGRAM, ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, ExifInterface.TAG_FLASH,
+        ExifInterface.TAG_METERING_MODE, ExifInterface.TAG_LIGHT_SOURCE, ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_SCENE_CAPTURE_TYPE, ExifInterface.TAG_DIGITAL_ZOOM_RATIO, ExifInterface.TAG_BRIGHTNESS_VALUE,
+        ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT, ExifInterface.TAG_IMAGE_DESCRIPTION, ExifInterface.TAG_USER_COMMENT,
+        ExifInterface.TAG_GPS_VERSION_ID, ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF, ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_IMG_DIRECTION_REF, ExifInterface.TAG_GPS_SPEED,
+        ExifInterface.TAG_GPS_SPEED_REF, ExifInterface.TAG_GPS_PROCESSING_METHOD, ExifInterface.TAG_GPS_H_POSITIONING_ERROR
+    };
+
+    private interface FileChange {
+        void run(Uri uri) throws Exception;
+    }
+
+    /** Pede a autorização do Android, altera o arquivo e só responde quando a galeria já leu o resultado. */
+    private void changeFile(PluginCall call, FileChange change) {
+        Uri uri;
+        try {
+            uri = contentUri("image", Long.parseLong(call.getString("id", "")));
+        } catch (NumberFormatException e) {
+            call.reject("Item inválido");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            PendingIntent pi = MediaStore.createWriteRequest(getContext().getContentResolver(), Collections.singletonList(uri));
+            askSystem(pi.getIntentSender(), (code) -> {
+                if (code == Activity.RESULT_OK) executor.execute(() -> applyChange(call, uri, change));
+                else resolveChanged(call, false);
+            });
+            return;
+        }
+        executor.execute(() -> applyChange(call, uri, change));
+    }
+
+    private void applyChange(PluginCall call, Uri uri, FileChange change) {
+        try {
+            change.run(uri);
+            rescanFile(uri, () -> resolveChanged(call, true));
+        } catch (SecurityException e) {
+            if (Build.VERSION.SDK_INT == 29 && e instanceof RecoverableSecurityException) {
+                IntentSender sender = ((RecoverableSecurityException) e).getUserAction().getActionIntent().getIntentSender();
+                askSystem(sender, (code) -> {
+                    if (code == Activity.RESULT_OK) executor.execute(() -> applyChange(call, uri, change));
+                    else resolveChanged(call, false);
+                });
+                return;
+            }
+            call.reject("Sem permissão para alterar", "DENIED");
+        } catch (Exception | OutOfMemoryError e) {
+            call.reject("Não foi possível alterar: " + e.getMessage());
+        }
+    }
+
+    private void resolveChanged(PluginCall call, boolean changed) {
+        JSObject r = new JSObject();
+        r.put("changed", changed);
+        call.resolve(r);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void rescanFile(Uri uri, Runnable done) {
+        String path = null;
+        try (Cursor c = getContext().getContentResolver().query(uri, new String[] { MediaStore.MediaColumns.DATA }, null, null, null)) {
+            if (c != null && c.moveToFirst()) path = c.getString(0);
+        } catch (Exception ignored) {
+            // sem o caminho, o próprio sistema relê o arquivo depois
+        }
+        if (path == null) done.run();
+        else MediaScannerConnection.scanFile(getContext(), new String[] { path }, null, (p, u) -> done.run());
+    }
+
+    private ParcelFileDescriptor openToChange(Uri uri) throws IOException {
+        ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(uri, "rw");
+        if (pfd == null) throw new IOException("sem acesso ao arquivo");
+        return pfd;
+    }
+
+    private static void stampDate(ExifInterface exif, long millis) {
+        Date date = new Date(millis);
+        String text = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(date);
+        String offset = offsetText(TimeZone.getDefault().getOffset(millis));
+        exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, text);
+        exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, text);
+        exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset);
+        exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, offset);
+        exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, null);
+        exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, null);
+    }
+
+    private static String offsetText(long offset) {
+        long minutes = Math.abs(offset) / 60_000;
+        return String.format(Locale.US, "%s%02d:%02d", offset < 0 ? "-" : "+", minutes / 60, minutes % 60);
+    }
+
+    /**
+     * Alterar o arquivo muda a data de modificação, e a foto não pode pular para hoje por isso. Sem data gravada, grava
+     * a que a galeria mostrava ({@code millis}). Com data mas sem fuso, o Android a compara com a de modificação e a
+     * descarta se estiverem longe: o fuso precisa ir junto.
+     */
+    private static void keepDate(ExifInterface exif, long millis) {
+        String text = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL);
+        long utc = -1;
+        try {
+            SimpleDateFormat format = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            if (text != null) utc = format.parse(text.trim()).getTime();
+        } catch (ParseException ignored) {
+            // data ilegível: vale como ausente
+        }
+        if (utc < 0) {
+            if (millis > 0) stampDate(exif, millis);
+            return;
+        }
+        if (exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) != null) return;
+        long quarter = 15 * 60_000L;
+        long offset = Math.round((double) (utc - millis) / quarter) * quarter;
+        // Longe demais para ser fuso: a galeria não mostrava a data da câmera
+        if (millis <= 0 || Math.abs(offset) > 14 * 3_600_000L) offset = TimeZone.getDefault().getOffset(utc);
+        exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offsetText(offset));
+    }
+
+    /** JPEG: muda só a orientação gravada. A imagem em si não é recomprimida. */
+    @PluginMethod
+    public void rotate(PluginCall call) {
+        int degrees = call.getInt("degrees", 0);
+        long date = call.getLong("date", 0L);
+        if (degrees % 90 != 0) {
+            call.reject("Giro inválido");
+            return;
+        }
+        changeFile(call, (uri) -> {
+            try (ParcelFileDescriptor pfd = openToChange(uri)) {
+                ExifInterface exif = new ExifInterface(pfd.getFileDescriptor());
+                // Sem a marca, o ExifInterface não tem de onde partir
+                if (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) == ExifInterface.ORIENTATION_UNDEFINED) exif.resetOrientation();
+                exif.rotate(degrees);
+                keepDate(exif, date);
+                exif.saveAttributes();
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setDate(PluginCall call) {
+        long date = call.getLong("date", 0L);
+        changeFile(call, (uri) -> {
+            try (ParcelFileDescriptor pfd = openToChange(uri)) {
+                ExifInterface exif = new ExifInterface(pfd.getFileDescriptor());
+                stampDate(exif, date);
+                exif.saveAttributes();
+            }
+        });
+    }
+
+    /** Troca o conteúdo da foto pelo editado, com os dados da câmera e o local. Se falhar no meio, o original volta. */
+    @PluginMethod
+    public void overwrite(PluginCall call) {
+        String data = call.getString("data");
+        long date = call.getLong("date", 0L);
+        if (data == null || data.isEmpty()) {
+            call.reject("Imagem vazia");
+            return;
+        }
+        changeFile(call, (uri) -> {
+            File dir = getContext().getCacheDir();
+            File backup = File.createTempFile("dv-original", ".bak", dir);
+            File edited = File.createTempFile("dv-editada", ".tmp", dir);
+            boolean keepBackup = false;
+            try {
+                Map<String, String> tags = new HashMap<>();
+                try (ParcelFileDescriptor pfd = openToChange(uri)) {
+                    try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd.dup()); OutputStream out = new FileOutputStream(backup)) {
+                        pipe(in, out);
+                    }
+                }
+                ExifInterface source = new ExifInterface(backup.getAbsolutePath());
+                for (String tag : KEPT_TAGS) {
+                    String value = source.getAttribute(tag);
+                    if (value != null) tags.put(tag, value);
+                }
+                try (OutputStream out = new FileOutputStream(edited)) {
+                    out.write(Base64.decode(data, Base64.DEFAULT));
+                }
+                ExifInterface target = new ExifInterface(edited.getAbsolutePath());
+                for (Map.Entry<String, String> e : tags.entrySet()) target.setAttribute(e.getKey(), e.getValue());
+                // O editor já entrega a imagem na posição certa
+                target.setAttribute(ExifInterface.TAG_ORIENTATION, String.valueOf(ExifInterface.ORIENTATION_NORMAL));
+                keepDate(target, date);
+                target.saveAttributes();
+                try {
+                    replaceContent(uri, edited);
+                } catch (Exception e) {
+                    keepBackup = true;
+                    replaceContent(uri, backup);
+                    keepBackup = false;
+                    throw e;
+                }
+            } finally {
+                edited.delete();
+                if (!keepBackup) backup.delete();
+            }
+        });
+    }
+
+    private void replaceContent(Uri uri, File from) throws IOException {
+        try (ParcelFileDescriptor pfd = openToChange(uri); FileOutputStream out = new FileOutputStream(pfd.getFileDescriptor()); InputStream in = new FileInputStream(from)) {
+            pipe(in, out);
+            out.getChannel().truncate(from.length());
+            out.getFD().sync();
+        }
+    }
+
+    private static void pipe(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[64 * 1024];
+        for (int n; (n = in.read(buf)) > 0;) out.write(buf, 0, n);
+    }
+
     /* ======================= Compartilhar ======================= */
 
     /** O menu do sistema oferece os apps de e-mail e mensagens, Bluetooth e Quick Share do aparelho. */
@@ -708,6 +1114,53 @@ public class DreamMediaPlugin extends Plugin {
             call.resolve();
         } catch (Exception e) {
             call.reject("Não foi possível compartilhar");
+        }
+    }
+
+    /**
+     * Entrega o item a outro app: {@code attach} para papel de parede ou foto de contato, {@code edit} para editar.
+     * Só a leitura é liberada: quem quiser gravar por cima precisa pedir ao Android.
+     */
+    @PluginMethod
+    public void openWith(PluginCall call) {
+        boolean attach = "attach".equals(call.getString("mode"));
+        try {
+            String type = call.getString("type", "image");
+            Uri uri = contentUri(type, Long.parseLong(call.getString("id", "")));
+            String mime = getContext().getContentResolver().getType(uri);
+            if (mime == null) mime = "video".equals(type) ? "video/*" : "image/*";
+            Intent intent = new Intent(attach ? Intent.ACTION_ATTACH_DATA : Intent.ACTION_EDIT);
+            intent.setDataAndType(uri, mime);
+            if (attach) intent.putExtra("mimeType", mime); // esperado pelo papel de parede e pelos contatos
+            intent.setClipData(ClipData.newRawUri("", uri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().startActivity(Intent.createChooser(intent, getContext().getString(attach ? R.string.dv_use_as : R.string.dv_edit_with)));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Não foi possível abrir outro app");
+        }
+    }
+
+    /* ======================= Favoritos do sistema ======================= */
+
+    /** Android 11+: a mesma marcação que outras galerias leem. */
+    @PluginMethod
+    public void favorite(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 30) {
+            call.reject("Favoritos do sistema indisponíveis");
+            return;
+        }
+        try {
+            List<Uri> uris = new ArrayList<>();
+            for (JSONObject o : itemsOf(call)) uris.add(uriOf(o));
+            PendingIntent pi = MediaStore.createFavoriteRequest(getContext().getContentResolver(), uris, call.getBoolean("value", true));
+            askSystem(pi.getIntentSender(), (code) -> {
+                JSObject r = new JSObject();
+                r.put("done", code == Activity.RESULT_OK);
+                call.resolve(r);
+            });
+        } catch (Exception e) {
+            call.reject("Não foi possível alterar os favoritos");
         }
     }
 
@@ -1292,15 +1745,13 @@ public class DreamMediaPlugin extends Plugin {
         getActivity().getApplication().registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityStarted(Activity activity) {
-                if (startedActivities++ == 0 && backgroundAt > 0 && System.currentTimeMillis() - backgroundAt > LOCK_GRACE_MS) {
-                    store.close("all");
-                }
-                backgroundAt = 0;
+                // Em janela flutuante o player não segura o app aberto: a pessoa já saiu dele
+                if (Build.VERSION.SDK_INT < 24 || !activity.isInPictureInPictureMode()) cameToFront(activity);
             }
 
             @Override
             public void onActivityStopped(Activity activity) {
-                if (--startedActivities == 0) backgroundAt = System.currentTimeMillis();
+                leftFront(activity);
             }
 
             @Override
@@ -1318,6 +1769,25 @@ public class DreamMediaPlugin extends Plugin {
             @Override
             public void onActivityDestroyed(Activity activity) {}
         });
+    }
+
+    static void cameToFront(Activity activity) {
+        boolean first = inFront.isEmpty();
+        inFront.add(activity);
+        if (first && backgroundAt > 0 && System.currentTimeMillis() - backgroundAt > (pickerOpen ? LOCK_PICKER_MS : LOCK_GRACE_MS)) {
+            LockStore.get(activity).close("all");
+        }
+        pickerOpen = false;
+        backgroundAt = 0;
+    }
+
+    static void leftFront(Activity activity) {
+        if (inFront.remove(activity) && inFront.isEmpty()) backgroundAt = System.currentTimeMillis();
+    }
+
+    /** Chamado logo antes de abrir o seletor de arquivos do Android. */
+    static void openingPicker() {
+        pickerOpen = true;
     }
 
     /** Com bloqueio ativo, a miniatura do app não aparece nos apps recentes. */
@@ -1546,7 +2016,7 @@ public class DreamMediaPlugin extends Plugin {
 
     /* ======================= Servidor de mídia para a WebView ======================= */
 
-    /** Atende /_dv_thumb/{tipo}/{id}?m={modificado} e /_dv_media/{tipo}/{id}[?jpeg=1]. */
+    /** Atende /_dv_thumb/{tipo}/{id}?m={modificado} e /_dv_media/{tipo}/{id}[?jpeg=1 ou ?at={posição}&n={bytes}]. */
     WebResourceResponse serve(WebResourceRequest request) {
         Uri url = request.getUrl();
         List<String> seg = url.getPathSegments();
@@ -1554,8 +2024,8 @@ public class DreamMediaPlugin extends Plugin {
         String kind = seg.get(0);
         if (lock().appLocked()) return status(403, "Forbidden");
         try {
-            if (HIDDEN_PREFIX.equals(kind)) return serveHidden(seg, url, request.getRequestHeaders());
-            if (EXTERNAL_PREFIX.equals(kind)) return serveExternal(seg, url, request.getRequestHeaders());
+            if (HIDDEN_PREFIX.equals(kind)) return serveHidden(seg, url);
+            if (EXTERNAL_PREFIX.equals(kind)) return serveExternal(seg, url);
         } catch (Exception | OutOfMemoryError e) {
             return status(404, "Not Found");
         }
@@ -1578,14 +2048,14 @@ public class DreamMediaPlugin extends Plugin {
                 File cache = new File(new File(getContext().getCacheDir(), FULL_CACHE), id + "_" + (mod == null ? "0" : mod) + (hi ? "_hi" : "") + ".jpg");
                 return serveConverted(uri, cache, hi);
             }
-            return serveMedia(uri, request.getRequestHeaders(), null);
+            return serveMedia(uri, url, null);
         } catch (Exception | OutOfMemoryError e) {
             return status(404, "Not Found");
         }
     }
 
     /** Atende /_dv_hidden/thumb/{id} e /_dv_hidden/file/{id}[?jpeg=1[&hi=1]]. */
-    private WebResourceResponse serveHidden(List<String> seg, Uri url, Map<String, String> headers) throws IOException, JSONException {
+    private WebResourceResponse serveHidden(List<String> seg, Uri url) throws IOException, JSONException {
         String id = seg.get(2);
         if (!id.matches(HIDDEN_ID)) return status(404, "Not Found");
         if (lock().hiddenLocked()) return status(403, "Forbidden");
@@ -1599,11 +2069,11 @@ public class DreamMediaPlugin extends Plugin {
             boolean hi = "1".equals(url.getQueryParameter("hi"));
             return serveConverted(uri, new File(dir, id + (hi ? ".hi.jpg" : ".view.jpg")), hi);
         }
-        return serveMedia(uri, headers, readHiddenMeta(id).optString("mime"));
+        return serveMedia(uri, url, readHiddenMeta(id).optString("mime"));
     }
 
     /** Atende /_dv_external/thumb/{token} e /_dv_external/file/{token}[?jpeg=1[&hi=1]]. */
-    private WebResourceResponse serveExternal(List<String> seg, Uri url, Map<String, String> headers) throws IOException {
+    private WebResourceResponse serveExternal(List<String> seg, Uri url) throws IOException {
         String token = seg.get(2);
         Uri uri = externals.get(token);
         if (uri == null) return status(404, "Not Found");
@@ -1626,7 +2096,7 @@ public class DreamMediaPlugin extends Plugin {
             boolean hi = "1".equals(url.getQueryParameter("hi"));
             return serveConverted(uri, new File(new File(getContext().getCacheDir(), FULL_CACHE), "x" + token + (hi ? "_hi" : "") + ".jpg"), hi);
         }
-        return serveMedia(uri, headers, mime);
+        return serveMedia(uri, url, mime);
     }
 
     private WebResourceResponse serveThumb(Uri uri, String type, long id, String mod, int size) throws IOException {
@@ -1666,7 +2136,7 @@ public class DreamMediaPlugin extends Plugin {
 
     /** HEIC/HEIF e RAW não abrem na WebView: converte para JPEG (cacheado), maior quando {@code hi}. */
     private WebResourceResponse serveConverted(Uri uri, File file, boolean hi) throws IOException {
-        if (Build.VERSION.SDK_INT < 28) return serveMedia(uri, new HashMap<>(), null);
+        if (Build.VERSION.SDK_INT < 28) return serveMedia(uri, Uri.EMPTY, null);
         if (!file.exists()) {
             ImageDecoder.Source source = ImageDecoder.createSource(getContext().getContentResolver(), uri);
             Bitmap bmp = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
@@ -1698,7 +2168,11 @@ public class DreamMediaPlugin extends Plugin {
         return new WebResourceResponse(mime, null, 200, "OK", headers, new FileInputStream(file));
     }
 
-    private WebResourceResponse serveMedia(Uri uri, Map<String, String> requestHeaders, String knownMime) throws IOException {
+    /**
+     * O arquivo inteiro ou, com ?at={posição}&n={bytes}, um trecho dele. O trecho vai no endereço e não no cabeçalho Range
+     * porque a WebView atende Range por conta própria: ela mesma pula o começo do que o app entregar.
+     */
+    private WebResourceResponse serveMedia(Uri uri, Uri url, String knownMime) throws IOException {
         ContentResolver cr = getContext().getContentResolver();
         String mime = knownMime != null && !knownMime.isEmpty() ? knownMime : cr.getType(uri);
         if (mime == null) mime = "application/octet-stream";
@@ -1709,35 +2183,15 @@ public class DreamMediaPlugin extends Plugin {
         InputStream in = afd.createInputStream();
 
         Map<String, String> headers = new HashMap<>();
-        headers.put("Accept-Ranges", "bytes");
         headers.put("Cache-Control", "no-cache");
-
-        String range = null;
-        for (Map.Entry<String, String> h : requestHeaders.entrySet()) {
-            if ("range".equalsIgnoreCase(h.getKey())) range = h.getValue();
-        }
-        if (range != null && range.startsWith("bytes=") && total > 0) {
-            String[] parts = range.substring(6).split(",")[0].split("-", 2);
-            long start, end;
-            if (parts[0].trim().isEmpty()) {
-                // sufixo: "bytes=-500" = últimos 500 bytes
-                start = Math.max(0, total - Long.parseLong(parts[1].trim()));
-                end = total - 1;
-            } else {
-                start = Long.parseLong(parts[0].trim());
-                end = parts.length > 1 && !parts[1].trim().isEmpty() ? Long.parseLong(parts[1].trim()) : total - 1;
-            }
-            end = Math.min(end, total - 1);
-            if (start > end) {
-                in.close();
-                headers.put("Content-Range", "bytes */" + total);
-                return new WebResourceResponse(mime, null, 416, "Range Not Satisfiable", headers, new ByteArrayInputStream(new byte[0]));
-            }
+        String at = url.getQueryParameter("at");
+        if (at != null && total >= 0) {
+            long start = Math.min(Long.parseLong(at), total);
+            long length = Math.min(Long.parseLong(url.getQueryParameter("n")), total - start);
             skipFully(in, start);
-            long length = end - start + 1;
-            headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
-            headers.put("Content-Length", String.valueOf(length));
-            return new WebResourceResponse(mime, null, 206, "Partial Content", headers, new BoundedInputStream(in, length));
+            in = new BoundedInputStream(in, length);
+            headers.put(SIZE_HEADER, String.valueOf(total));
+            total = length;
         }
         if (total >= 0) headers.put("Content-Length", String.valueOf(total));
         return new WebResourceResponse(mime, null, 200, "OK", headers, in);
@@ -1758,7 +2212,7 @@ public class DreamMediaPlugin extends Plugin {
         return new WebResourceResponse("text/plain", "utf-8", code, reason, new HashMap<>(), new ByteArrayInputStream(new byte[0]));
     }
 
-    /** Limita a leitura a {@code remaining} bytes (resposta 206). */
+    /** Limita a leitura a {@code remaining} bytes. */
     private static final class BoundedInputStream extends InputStream {
 
         private final InputStream in;

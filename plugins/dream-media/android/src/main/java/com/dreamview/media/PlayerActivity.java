@@ -1,36 +1,65 @@
 package com.dreamview.media;
 
+import android.app.PendingIntent;
+import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
+import android.content.BroadcastReceiver;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.content.Context;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.util.Rational;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.res.ResourcesCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.lifecycle.Lifecycle;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -38,7 +67,11 @@ import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
+import androidx.media3.ui.DefaultTrackNameProvider;
 import androidx.media3.ui.PlayerView;
+import java.io.File;
+import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -63,6 +96,17 @@ public class PlayerActivity extends AppCompatActivity {
     private static final String STATE_URI = "uri";
     private static final String STATE_ITEM_TITLE = "itemTitle";
     private static final String STATE_GUARDED = "itemGuarded";
+    private static final String STATE_SPEED = "speed";
+    private static final String STATE_SUBTITLE = "subtitle";
+    private static final String STATE_SUBTITLE_NAME = "subtitleName";
+    private static final String ACTION_FLOAT_TOGGLE = "com.dreamview.media.FLOAT_TOGGLE";
+    private static final String EXTERNAL_SUBTITLE = "foldaero-legenda";
+    private static final float[] SPEEDS = { 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f };
+    /** Proporções que o Android aceita na janela flutuante. */
+    private static final double FLOAT_MAX_RATIO = 2.39;
+    private static final long LEVEL_MS = 700;
+    private static final float GESTURE_SPAN = 0.7f; // fração da altura que percorre de 0 a 100%
+    private static final int GESTURE_EDGE_DP = 40;
     private static final long HOLD_REPEAT_MS = 450;
     private static final long SEEK_STEP_MS = 10_000;
     private static final long TICK_MS = 250;
@@ -101,12 +145,46 @@ public class PlayerActivity extends AppCompatActivity {
     private List<PlayerQueue.Item> queue;
     private int index = 0;
     private TextView titleView;
+
+    /** Um vídeo por vez: abrir outro encerra o que estava na janela flutuante. */
+    private static WeakReference<PlayerActivity> open = new WeakReference<>(null);
+    private final Runnable hideLevel = () -> findViewById(R.id.dv_level).setVisibility(View.GONE);
+    private final BroadcastReceiver floatActions = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            togglePlay();
+        }
+    };
+    private final OnBackPressedCallback closePanel = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            showPanel(false);
+        }
+    };
+    private ActivityResultLauncher<String[]> subtitlePicker;
+    private float speed = 1f;
+    private File subtitle;
+    private String subtitleName;
+    private boolean selectSubtitle;
+    private TrackSelectionParameters trackChoices;
+    private boolean secret;
+    private boolean saving;
+    private boolean cutting;
+    private long cutStart, cutEnd;
+    private static final long CUT_MIN_MS = 500;
+    private static final long CUT_FAR_MS = 1500;
     private boolean repeat = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        applyTheme();
+        setTheme(themeOf(getIntent()));
         super.onCreate(savedInstanceState);
+        PlayerActivity previous = open.get();
+        if (previous != null && previous != this) previous.finish();
+        open = new WeakReference<>(this);
+        subtitlePicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::useSubtitle);
+        getOnBackPressedDispatcher().addCallback(this, closePanel);
+        ContextCompat.registerReceiver(this, floatActions, new IntentFilter(ACTION_FLOAT_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         setupWindow();
         setContentView(R.layout.dv_player);
@@ -138,6 +216,12 @@ public class PlayerActivity extends AppCompatActivity {
         }
         restoreQueue(savedInstanceState);
         paintTitle();
+        // Só a Pasta oculta toca arquivos internos do app: sem capturas nem miniatura nos apps recentes
+        secret = "file".equals(current().uri.getScheme());
+        if (secret) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            if (videoView.getVideoSurfaceView() instanceof SurfaceView) ((SurfaceView) videoView.getVideoSurfaceView()).setSecure(true);
+        }
 
         LockStore lock = LockStore.get(this);
         if (savedInstanceState != null) {
@@ -147,6 +231,12 @@ public class PlayerActivity extends AppCompatActivity {
             muted = savedInstanceState.getBoolean(STATE_MUTED, false);
             volume = savedInstanceState.getFloat(STATE_VOLUME, 1f);
             repeat = savedInstanceState.getBoolean(STATE_REPEAT, false);
+            speed = savedInstanceState.getFloat(STATE_SPEED, 1f);
+            String kept = savedInstanceState.getString(STATE_SUBTITLE);
+            if (kept != null && new File(kept).exists()) {
+                subtitle = new File(kept);
+                subtitleName = savedInstanceState.getString(STATE_SUBTITLE_NAME);
+            }
         }
         // Com bloqueio ativo, o quadro do vídeo não aparece nos apps recentes
         if (Build.VERSION.SDK_INT >= 33 && lock.configured()) setRecentsScreenshotEnabled(false);
@@ -159,12 +249,12 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     /** Mesmas cores da galeria. */
-    private void applyTheme() {
-        String theme = getIntent().getStringExtra(EXTRA_THEME);
-        if ("light".equals(theme)) setTheme(R.style.DvPlayer_Light);
-        else if ("pink".equals(theme)) setTheme(R.style.DvPlayer_Pink);
-        else if ("green".equals(theme)) setTheme(R.style.DvPlayer_Green);
-        else setTheme(R.style.DvPlayer_Dark);
+    static int themeOf(Intent intent) {
+        String theme = intent.getStringExtra(EXTRA_THEME);
+        if ("light".equals(theme)) return R.style.DvPlayer_Light;
+        if ("pink".equals(theme)) return R.style.DvPlayer_Pink;
+        if ("green".equals(theme)) return R.style.DvPlayer_Green;
+        return R.style.DvPlayer_Dark;
     }
 
     private void restoreQueue(Bundle saved) {
@@ -202,8 +292,13 @@ public class PlayerActivity extends AppCompatActivity {
         paintTitle();
         resumeAt = 0;
         resumePlaying = true;
+        // Legenda e faixas escolhidas eram do vídeo anterior
+        dropSubtitle();
+        trackChoices = null;
+        showPanel(false);
         if (player == null) return;
-        player.setMediaItem(MediaItem.fromUri(current().uri));
+        player.setTrackSelectionParameters(TrackSelectionParameters.DEFAULT);
+        player.setMediaItem(mediaItem());
         player.setPlayWhenReady(true);
         player.prepare();
         updateProgress();
@@ -245,12 +340,26 @@ public class PlayerActivity extends AppCompatActivity {
             Insets safe = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             top.setPadding(safe.left, safe.top, safe.right + dp(12), 0);
             bottom.setPadding(safe.left + dp(10), dp(2), safe.right + dp(10), safe.bottom + dp(2));
+            FrameLayout.LayoutParams panel = (FrameLayout.LayoutParams) findViewById(R.id.dv_panel).getLayoutParams();
+            panel.setMargins(safe.left + dp(8), safe.top + dp(52), safe.right + dp(8), safe.bottom + dp(8));
+            findViewById(R.id.dv_panel).setLayoutParams(panel);
             return WindowInsetsCompat.CONSUMED;
         });
     }
 
     private void bindControls() {
-        findViewById(R.id.dv_touch).setOnClickListener((v) -> setControlsVisible(!controlsVisible, true));
+        View touch = findViewById(R.id.dv_touch);
+        touch.setOnClickListener((v) -> {
+            if (cutting) togglePlay(); // um toque sem querer não descarta os pontos já marcados
+            else if (closePanel.isEnabled()) showPanel(false);
+            else setControlsVisible(!controlsVisible, true);
+        });
+        touch.setOnTouchListener(new LevelGesture());
+        View floating = findViewById(R.id.dv_float);
+        floating.setVisibility(canFloat() ? View.VISIBLE : View.GONE);
+        floating.setOnClickListener((v) -> startFloating());
+        findViewById(R.id.dv_options).setOnClickListener((v) -> showPanel(!closePanel.isEnabled()));
+        bottom.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> liftSubtitles());
         findViewById(R.id.dv_back).setOnClickListener((v) -> finish());
         playBtn.setOnClickListener((v) -> togglePlay());
         centerBtn.setOnClickListener((v) -> togglePlay());
@@ -351,6 +460,25 @@ public class PlayerActivity extends AppCompatActivity {
             public void onIsPlayingChanged(boolean isPlaying) {
                 videoView.setKeepScreenOn(isPlaying);
                 refreshPlayState();
+                refreshFloating();
+            }
+
+            @Override
+            public void onVideoSizeChanged(VideoSize size) {
+                refreshFloating();
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (selectSubtitle) {
+                    for (Tracks.Group group : tracks.getGroups()) {
+                        if (group.getType() != C.TRACK_TYPE_TEXT || !isExternal(group)) continue;
+                        selectSubtitle = false;
+                        chooseTrack(C.TRACK_TYPE_TEXT, group, 0);
+                        break;
+                    }
+                }
+                if (closePanel.isEnabled()) fillPanel();
             }
 
             @Override
@@ -373,7 +501,9 @@ public class PlayerActivity extends AppCompatActivity {
                 setControlsVisible(true, true); // sem imagem, a saída precisa estar à vista
             }
         });
-        player.setMediaItem(MediaItem.fromUri(current().uri));
+        if (trackChoices != null) player.setTrackSelectionParameters(trackChoices);
+        player.setPlaybackParameters(new PlaybackParameters(speed));
+        player.setMediaItem(mediaItem());
         if (resumeAt > 0) player.seekTo(resumeAt);
         player.setRepeatMode(repeat ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
         applyVolume();
@@ -421,6 +551,476 @@ public class PlayerActivity extends AppCompatActivity {
     private void rememberPlayback() {
         resumeAt = player.getCurrentPosition();
         resumePlaying = player.getPlayWhenReady();
+        trackChoices = player.getTrackSelectionParameters();
+    }
+
+    /* ---------- Opções: velocidade, legendas e áudio ---------- */
+
+    private void showPanel(boolean show) {
+        closePanel.setEnabled(show);
+        if (!show) cutting = false;
+        if (show) fillPanel();
+        findViewById(R.id.dv_panel).setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private void fillPanel() {
+        LinearLayout rows = findViewById(R.id.dv_panel_rows);
+        rows.removeAllViews();
+        if (cutting) {
+            fillCut(rows);
+            return;
+        }
+        addHeading(rows, R.string.dv_speed);
+        LinearLayout speeds = new LinearLayout(this);
+        for (float s : SPEEDS) {
+            TextView chip = option(String.format(Locale.getDefault(), "%s×", new java.text.DecimalFormat("0.##").format(s)), s == speed, () -> {
+                speed = s;
+                if (player != null) player.setPlaybackParameters(new PlaybackParameters(s));
+                fillPanel();
+            });
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(0, 0, 0, 0);
+            speeds.addView(chip, new LinearLayout.LayoutParams(0, dp(44), 1));
+        }
+        rows.addView(speeds);
+        if (player == null) return;
+
+        addHeading(rows, R.string.dv_subtitles);
+        boolean anyText = false;
+        List<TextView> texts = new ArrayList<>();
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+                int track = i;
+                boolean on = group.isTrackSelected(i);
+                anyText |= on;
+                texts.add(option(isExternal(group) && subtitleName != null ? subtitleName : trackName(group, i), on, () -> chooseTrack(C.TRACK_TYPE_TEXT, group, track)));
+            }
+        }
+        rows.addView(option(getString(R.string.dv_subtitles_off), !anyText, () -> player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build())));
+        for (TextView t : texts) rows.addView(t);
+        rows.addView(option(getString(R.string.dv_subtitles_file), false, () -> {
+            showPanel(false);
+            DreamMediaPlugin.openingPicker();
+            try {
+                subtitlePicker.launch(new String[] { "*/*" }); // .srt não tem um tipo que todos os aparelhos reconheçam
+            } catch (android.content.ActivityNotFoundException e) {
+                showNotice(getString(R.string.dv_play_error));
+            }
+        }));
+
+        addHeading(rows, R.string.dv_audio);
+        int before = rows.getChildCount();
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+                int track = i;
+                rows.addView(option(trackName(group, i), group.isTrackSelected(i), () -> chooseTrack(C.TRACK_TYPE_AUDIO, group, track)));
+            }
+        }
+        if (rows.getChildCount() == before) {
+            TextView none = option(getString(R.string.dv_audio_none), false, () -> {});
+            none.setEnabled(false);
+            rows.addView(none);
+        }
+
+        if (!canSave()) return;
+        addHeading(rows, R.string.dv_save);
+        rows.addView(option(getString(R.string.dv_save_frame), false, this::saveFrame));
+        rows.addView(option(getString(R.string.dv_cut), false, this::startCut));
+    }
+
+    /* ---------- Quadro como foto e corte ---------- */
+
+    /** Item da Pasta oculta fica de fora: a cópia iria parar na galeria. */
+    private boolean canSave() {
+        return "media".equals(current().uri.getAuthority());
+    }
+
+    private interface SaveJob {
+        void run() throws IOException;
+    }
+
+    private void save(int doneText, SaveJob job) {
+        saving = true;
+        new Thread(() -> {
+            int text = doneText;
+            try {
+                job.run();
+            } catch (VideoSaver.ProtectedFolder e) {
+                text = R.string.dv_save_guarded;
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                text = R.string.dv_save_error;
+            }
+            int message = text;
+            handler.post(() -> {
+                saving = false;
+                if (!isDestroyed()) showNotice(getString(message));
+            });
+        }).start();
+    }
+
+    /** Copia o quadro que está na tela, em tamanho original: vale para qualquer formato que o player abra. */
+    @OptIn(markerClass = UnstableApi.class)
+    private void saveFrame() {
+        showPanel(false);
+        View surface = videoView.getVideoSurfaceView();
+        if (player == null || saving || !(surface instanceof SurfaceView)) return;
+        VideoSize size = player.getVideoSize();
+        if (size.width <= 0 || size.height <= 0) {
+            showNotice(getString(R.string.dv_save_error));
+            return;
+        }
+        player.pause();
+        PlayerQueue.Item item = current();
+        long at = player.getCurrentPosition();
+        Context app = getApplicationContext();
+        try {
+            Bitmap frame = Bitmap.createBitmap(Math.round(size.width * size.pixelWidthHeightRatio), size.height, Bitmap.Config.ARGB_8888);
+            saving = true;
+            PixelCopy.request((SurfaceView) surface, frame, (result) -> {
+                saving = false;
+                if (result == PixelCopy.SUCCESS) save(R.string.dv_frame_saved, () -> VideoSaver.saveFrame(app, item.uri, item.title, item.guarded, frame, at));
+                else showNotice(getString(R.string.dv_save_error));
+            }, handler);
+        } catch (IllegalArgumentException | OutOfMemoryError e) {
+            saving = false;
+            showNotice(getString(R.string.dv_save_error));
+        }
+    }
+
+    private void startCut() {
+        if (player == null || saving) return;
+        long duration = player.getDuration();
+        showPanel(false);
+        PlayerQueue.Item item = current();
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            boolean possible = duration != C.TIME_UNSET && VideoSaver.canCut(app, item.uri);
+            handler.post(() -> {
+                if (isDestroyed() || item != current() || player == null) return;
+                if (!possible) {
+                    showNotice(getString(R.string.dv_cut_format));
+                    return;
+                }
+                player.pause();
+                cutStart = 0;
+                cutEnd = duration;
+                cutting = true;
+                setControlsVisible(true, true);
+                showPanel(true);
+            });
+        }).start();
+    }
+
+    private void fillCut(LinearLayout rows) {
+        addHeading(rows, R.string.dv_cut_title);
+        rows.addView(option(getString(R.string.dv_cut_start, tenths(cutStart)), false, this::markStart));
+        rows.addView(option(getString(R.string.dv_cut_end, tenths(cutEnd)), false, () -> {
+            if (player == null) return;
+            long at = player.getCurrentPosition();
+            if (at < cutStart + CUT_MIN_MS) showNotice(getString(R.string.dv_cut_order));
+            else cutEnd = at;
+            fillPanel();
+        }));
+        LinearLayout actions = new LinearLayout(this);
+        TextView cancel = option(getString(R.string.dv_cancel), false, () -> showPanel(false));
+        TextView save = option(getString(R.string.dv_cut_save), true, this::saveCut);
+        cancel.setGravity(Gravity.CENTER);
+        save.setGravity(Gravity.CENTER);
+        actions.addView(cancel, new LinearLayout.LayoutParams(0, dp(44), 1));
+        actions.addView(save, new LinearLayout.LayoutParams(0, dp(44), 1));
+        rows.addView(actions);
+    }
+
+    /** Sem recomprimir, o trecho só começa num quadro-chave: o vídeo vai até ele, para a pessoa ver o início real. */
+    private void markStart() {
+        if (player == null) return;
+        long at = player.getCurrentPosition();
+        PlayerQueue.Item item = current();
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            long key = VideoSaver.keyFrameNear(app, item.uri, at * 1000) / 1000;
+            handler.post(() -> {
+                if (isDestroyed() || !cutting || item != current() || player == null) return;
+                long start = Math.max(0, key);
+                if (start > cutEnd - CUT_MIN_MS) {
+                    showNotice(getString(R.string.dv_cut_order));
+                    return;
+                }
+                cutStart = start;
+                if (Math.abs(start - at) > CUT_FAR_MS) showNotice(getString(R.string.dv_cut_far));
+                player.pause();
+                player.seekTo(start);
+                fillPanel();
+            });
+        }).start();
+    }
+
+    private void saveCut() {
+        if (saving) return;
+        PlayerQueue.Item item = current();
+        long start = cutStart * 1000 + 999, end = cutEnd * 1000; // o arredondamento para ms não pode cair antes do quadro-chave
+        Context app = getApplicationContext();
+        showPanel(false);
+        showNotice(getString(R.string.dv_cut_running));
+        handler.removeCallbacks(hideNotice);
+        save(R.string.dv_cut_saved, () -> VideoSaver.saveClip(app, item.uri, item.title, item.guarded, start, end));
+    }
+
+    private static String tenths(long ms) {
+        long t = ms / 100;
+        return String.format(Locale.getDefault(), "%d:%02d%c%d", t / 600, (t / 10) % 60, java.text.DecimalFormatSymbols.getInstance().getDecimalSeparator(), t % 10);
+    }
+
+    private void addHeading(LinearLayout rows, int text) {
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(12);
+        v.setTextColor(0xFF5A6472);
+        v.setTypeface(titleView.getTypeface(), Typeface.BOLD);
+        v.setPadding(dp(4), dp(10), 0, dp(4));
+        ViewCompat.setAccessibilityHeading(v, true);
+        rows.addView(v);
+    }
+
+    private TextView option(String text, boolean on, Runnable action) {
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextSize(14);
+        v.setTextColor(0xFF1B1B1B);
+        v.setTypeface(titleView.getTypeface(), on ? Typeface.BOLD : Typeface.NORMAL);
+        v.setGravity(Gravity.CENTER_VERTICAL);
+        v.setMinHeight(dp(44));
+        v.setPadding(dp(12), dp(6), dp(12), dp(6));
+        v.setMaxLines(2);
+        v.setSelected(on);
+        if (on) {
+            GradientDrawable back = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0xFFE6F5FF, 0xFFBFE3FC });
+            back.setCornerRadius(dp(3));
+            back.setStroke(dp(1), 0xFF7DB8E3);
+            v.setBackground(back);
+        }
+        v.setOnClickListener((x) -> action.run());
+        return v;
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    private String trackName(Tracks.Group group, int track) {
+        return new DefaultTrackNameProvider(getResources()).getTrackName(group.getTrackFormat(track));
+    }
+
+    private static boolean isExternal(Tracks.Group group) {
+        String id = group.getTrackFormat(0).id;
+        return id != null && id.contains(EXTERNAL_SUBTITLE);
+    }
+
+    private void chooseTrack(int type, Tracks.Group group, int track) {
+        if (player == null) return;
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .setTrackTypeDisabled(type, false)
+            .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), track)).build());
+    }
+
+    private MediaItem mediaItem() {
+        MediaItem.Builder item = new MediaItem.Builder().setUri(current().uri);
+        if (subtitle != null) {
+            item.setSubtitleConfigurations(Collections.singletonList(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subtitle))
+                .setId(EXTERNAL_SUBTITLE).setMimeType(SubtitleFile.mimeOf(subtitle)).setLabel(subtitleName).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()));
+        }
+        return item.build();
+    }
+
+    /** O Android não deixa procurar legendas ao lado do vídeo: a pessoa escolhe o arquivo. */
+    private void useSubtitle(Uri uri) {
+        if (uri == null) return;
+        PlayerQueue.Item target = current();
+        new Thread(() -> {
+            SubtitleFile read = SubtitleFile.read(this, uri);
+            handler.post(() -> {
+                if (isDestroyed() || target != current()) {
+                    if (read != null) read.file.delete();
+                    return;
+                }
+                if (read == null) {
+                    showNotice(getString(R.string.dv_subtitles_bad));
+                    return;
+                }
+                dropSubtitle();
+                subtitle = read.file;
+                subtitleName = read.name;
+                selectSubtitle = true;
+                if (player == null) return;
+                rememberPlayback();
+                player.setMediaItem(mediaItem(), resumeAt);
+                player.prepare();
+            });
+        }).start();
+    }
+
+    private void dropSubtitle() {
+        if (subtitle != null) subtitle.delete();
+        subtitle = null;
+        subtitleName = null;
+        selectSubtitle = false;
+    }
+
+    /* ---------- Janela flutuante ---------- */
+
+    /** Vídeo protegido não flutua: ficaria à vista por cima dos outros apps depois de o bloqueio voltar. */
+    private boolean canFloat() {
+        if (Build.VERSION.SDK_INT < 26 || secret) return false;
+        for (PlayerQueue.Item item : queue) if (item.guarded) return false;
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private void startFloating() {
+        if (Build.VERSION.SDK_INT < 26 || player == null) return;
+        showPanel(false);
+        try {
+            if (enterPictureInPictureMode(floatParams())) return;
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            // desligada nas configurações do aparelho
+        }
+        showNotice(getString(R.string.dv_float_off));
+    }
+
+    @RequiresApi(26)
+    private PictureInPictureParams floatParams() {
+        VideoSize size = player == null ? VideoSize.UNKNOWN : player.getVideoSize();
+        double ratio = size.height > 0 && size.width > 0 ? size.width * size.pixelWidthHeightRatio / size.height : 16 / 9.0;
+        ratio = Math.max(1 / FLOAT_MAX_RATIO, Math.min(FLOAT_MAX_RATIO, ratio));
+        boolean playing = player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
+        String label = getString(playing ? R.string.dv_pause : R.string.dv_play);
+        PendingIntent toggle = PendingIntent.getBroadcast(this, 0, new Intent(ACTION_FLOAT_TOGGLE).setPackage(getPackageName()), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new PictureInPictureParams.Builder()
+            .setAspectRatio(new Rational((int) Math.round(ratio * 1000), 1000))
+            .setActions(Collections.singletonList(new RemoteAction(Icon.createWithResource(this, playing ? R.drawable.dv_ic_float_pause : R.drawable.dv_ic_float_play), label, label, toggle)))
+            .build();
+    }
+
+    private void refreshFloating() {
+        if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode()) setPictureInPictureParams(floatParams());
+    }
+
+    @Override
+    @RequiresApi(26)
+    public void onPictureInPictureModeChanged(boolean floating, @NonNull Configuration config) {
+        super.onPictureInPictureModeChanged(floating, config);
+        if (floating) {
+            DreamMediaPlugin.leftFront(this);
+            setControlsVisible(false, false);
+            findViewById(R.id.dv_notice).setVisibility(View.GONE);
+            findViewById(R.id.dv_level).setVisibility(View.GONE);
+            refreshPlayState();
+            return;
+        }
+        if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) {
+            finish(); // fechada pelo X da janela
+            return;
+        }
+        DreamMediaPlugin.cameToFront(this);
+        if (LockStore.get(this).appLocked()) finish();
+        else refreshPlayState();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        unregisterReceiver(floatActions);
+        handler.removeCallbacksAndMessages(null);
+        if (isFinishing()) dropSubtitle();
+        if (open.get() == this) open.clear();
+    }
+
+    /* ---------- Deslizar para brilho e volume ---------- */
+
+    /** Na vertical: metade esquerda, brilho; metade direita, volume. Um toque simples continua mostrando as barras. */
+    private final class LevelGesture implements View.OnTouchListener {
+
+        private final AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        private final int slop = ViewConfiguration.get(PlayerActivity.this).getScaledTouchSlop();
+        private float downX, downY, from, base;
+        private boolean blocked, active, bright;
+
+        @Override
+        public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getX();
+                    downY = e.getY();
+                    active = false;
+                    // Perto do topo e da base, o gesto é o das barras do sistema
+                    blocked = downY < dp(GESTURE_EDGE_DP) || downY > v.getHeight() - dp(GESTURE_EDGE_DP) || closePanel.isEnabled();
+                    v.setPressed(true);
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    blocked = true;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = Math.abs(e.getX() - downX), dy = Math.abs(e.getY() - downY);
+                    if (!active && !blocked && dy > slop * 2 && dy > dx * 1.5f) {
+                        active = true;
+                        bright = downX < v.getWidth() / 2f;
+                        base = e.getY();
+                        from = bright ? brightness() : (float) audio.getStreamVolume(AudioManager.STREAM_MUSIC) / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    } else if (!active && Math.max(dx, dy) > slop) {
+                        v.setPressed(false); // já não é um toque
+                        if (dx > slop * 2) blocked = true;
+                    }
+                    if (active) setLevel(Math.max(0, Math.min(1, from + (base - e.getY()) / (v.getHeight() * GESTURE_SPAN))));
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!active && v.isPressed()) v.performClick();
+                    v.setPressed(false);
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    v.setPressed(false);
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        private void setLevel(float level) {
+            int percent = Math.round(level * 100);
+            if (bright) {
+                WindowManager.LayoutParams attrs = getWindow().getAttributes();
+                attrs.screenBrightness = Math.max(0.01f, level);
+                getWindow().setAttributes(attrs);
+                showLevel(getString(R.string.dv_level_brightness, percent));
+                return;
+            }
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            try {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(level * max), 0);
+            } catch (SecurityException e) {
+                return; // modo Não perturbe
+            }
+            if (muted && level > 0) {
+                muted = false;
+                applyVolume();
+            }
+            showLevel(getString(R.string.dv_level_volume, percent));
+        }
+    }
+
+    /** Vale só nesta tela: o brilho do aparelho volta ao sair do vídeo. */
+    private float brightness() {
+        float now = getWindow().getAttributes().screenBrightness;
+        if (now >= 0) return now;
+        return Math.min(1f, Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255f);
+    }
+
+    private void showLevel(String text) {
+        TextView v = findViewById(R.id.dv_level);
+        v.setText(text);
+        v.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideLevel);
+        handler.postDelayed(hideLevel, LEVEL_MS);
     }
 
     private void togglePlay() {
@@ -464,7 +1064,8 @@ public class PlayerActivity extends AppCompatActivity {
         playBtn.setContentDescription(getString(playing ? R.string.dv_pause : R.string.dv_play));
         playBtn.setPadding(playing ? 0 : dp(4), 0, 0, 0);
         boolean idle = !playing && player.getPlaybackState() != Player.STATE_BUFFERING;
-        centerBtn.setVisibility(idle ? View.VISIBLE : View.GONE);
+        boolean floating = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
+        centerBtn.setVisibility(idle && !floating ? View.VISIBLE : View.GONE);
     }
 
     /** Roda só enquanto as barras estão à vista: com elas escondidas não há o que atualizar. */
@@ -496,7 +1097,22 @@ public class PlayerActivity extends AppCompatActivity {
         else systemBars.hide(WindowInsetsCompat.Type.systemBars());
         slideBar(top, show, -dp(10), animate);
         slideBar(bottom, show, dp(10), animate);
+        if (!show) showPanel(false);
+        liftSubtitles();
         updateProgress();
+    }
+
+    /** Com a barra à vista, a legenda sobe para não ficar atrás dela. */
+    @OptIn(markerClass = UnstableApi.class)
+    private void liftSubtitles() {
+        View text = videoView.getSubtitleView();
+        if (text == null) return;
+        text.post(() -> {
+            int[] at = new int[2];
+            text.getLocationInWindow(at);
+            float end = at[1] - text.getTranslationY() + text.getHeight();
+            text.setTranslationY(controlsVisible ? -Math.max(0, end - bottom.getTop()) : 0);
+        });
     }
 
     private void slideBar(View bar, boolean show, float hiddenOffset, boolean animate) {
@@ -569,6 +1185,9 @@ public class PlayerActivity extends AppCompatActivity {
         outState.putBoolean(STATE_MUTED, muted);
         outState.putFloat(STATE_VOLUME, volume);
         outState.putBoolean(STATE_REPEAT, repeat);
+        outState.putFloat(STATE_SPEED, speed);
+        if (subtitle != null) outState.putString(STATE_SUBTITLE, subtitle.getAbsolutePath());
+        outState.putString(STATE_SUBTITLE_NAME, subtitleName);
         outState.putString(STATE_URI, current().uri.toString());
         outState.putString(STATE_ITEM_TITLE, current().title);
         outState.putBoolean(STATE_GUARDED, current().guarded);

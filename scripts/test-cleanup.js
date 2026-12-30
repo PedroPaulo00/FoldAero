@@ -75,6 +75,22 @@ const tests = {
   'captura de tela não é julgada por foco nem exposição'() {
     assert.deepStrictEqual(M.quality({ album: 'Screenshots' }, measure(scene(5, 0.05))), []);
   },
+  'vídeos: só entre si, com a mesma duração, e tela preta não conta'() {
+    const v = (px, duration) => ({ ...measure(px), date: 0, video: true, duration });
+    assert(M.alike(v(scene(1), 30), v(blur(scene(1), 1), 30.4)));
+    assert(!M.alike(v(scene(1), 30), v(scene(1), 45)));
+    assert(!M.alike(v(scene(1), 0), v(scene(1), 0)));
+    assert(!M.alike(v(scene(1), 30), { ...measure(scene(1)), date: 0 }));
+    assert(!M.alike(v(paint(() => 0), 30), v(paint(() => 0), 30)));
+  },
+  'vídeos: tamanho, gravação de tela antiga, e sem julgar foco nem resolução'() {
+    const old = NOW - 90 * DAY, r = (it) => M.reasonsFor({ type: 'video', w: 320, h: 240, ...it }, measure(blur(scene(3), 5)), { days: 60, now: NOW });
+    assert.deepStrictEqual(r({ date: old, size: 5e6 }), []);
+    assert.deepStrictEqual(r({ date: NOW - DAY, size: 300e6 }), ['bigVideo']);
+    assert.deepStrictEqual(r({ date: old, album: 'ScreenRecorder' }), ['oldShot']);
+    assert.deepStrictEqual(r({ date: old, name: 'Screen_Recording_2025.mp4' }), ['oldShot']);
+    assert.deepStrictEqual(r({ date: old, path: 'Download/', size: 300e6 }), ['oldDownload', 'bigVideo']);
+  },
   'downloads: pasta, prazo, data do arquivo e palpite do navegador'() {
     const now = NOW, old = NOW - 90 * DAY;
     const r = (it, days = 60) => M.reasonsFor(it, null, { days, now });

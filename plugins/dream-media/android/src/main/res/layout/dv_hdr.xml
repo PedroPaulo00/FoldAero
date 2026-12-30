@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Foto Ultra HDR em tela cheia. A barra de cima é a mesma do player de vídeo e aparece com um toque. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dv_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.dreamview.media.ZoomImageView
+        android:id="@+id/dv_photo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/dv_hdr_photo" />
+
+    <LinearLayout
+        android:id="@+id/dv_top"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@drawable/dv_wmp_top"
+        android:gravity="center_vertical"
+        android:minHeight="44dp"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageButton
+            android:id="@+id/dv_back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/dv_back_bg"
+            android:contentDescription="@string/dv_hdr_close"
+            android:elevation="3dp"
+            android:scaleType="center"
+            android:src="@drawable/dv_ic_back" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="2dp"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="1">
+
+            <TextView
+                android:id="@+id/dv_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/dv_wmp_tab"
+                android:ellipsize="end"
+                android:fontFamily="@font/dv_open_sans"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="7dp"
+                android:shadowColor="#CC001A40"
+                android:shadowDy="1"
+                android:shadowRadius="3"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp" />
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

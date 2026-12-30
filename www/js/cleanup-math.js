@@ -22,7 +22,9 @@
     blur: 0.1, // nítidas ficam acima de 0,18; desfocadas, abaixo de 0,09 (scripts/test-cleanup.js)
     darkP95: 40, darkP999: 120,
     brightP10: 215, brightP50: 248, brightSharp: 0.5,
-    tinySide: 480
+    tinySide: 480,
+    videoMs: 1000, // cópias recomprimidas do mesmo vídeo mantêm a duração
+    bigVideo: 100 * 1024 * 1024
   };
 
   /* ---------- Medidas de uma imagem ---------- */
@@ -142,6 +144,9 @@
   }
 
   function alike(a, b) {
+    // Vídeo só se compara com vídeo, e um quadro liso (tela preta no início) não diz nada sobre ele
+    if (!!a.video !== !!b.video) return false;
+    if (a.video && (!a.duration || !b.duration || Math.abs(a.duration - b.duration) * 1000 > LIMITS.videoMs || Math.min(a.std, b.std) < LIMITS.flatStd)) return false;
     const d = hamming(a.hash, b.hash);
     if (d > LIMITS.burstHash) return false;
     if (Math.abs(Math.log((a.pw / a.ph) / (b.pw / b.ph))) > LIMITS.ratio) return false;
@@ -187,14 +192,15 @@
   /* ---------- Heurísticas ---------- */
 
   const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const SHOT = /screen[ _-]?shot|captura(s)? de tela|^captura|^scr[_-]/;
+  const SHOT = /screen[ _-]?shot|captura(s)? de tela|^captura|^scr[_-]|screen[ _-]?record|gravac(ao|oes) de tela/;
   const RECEIPT = /comprovante|recibo|boleto|extrato|voucher|qr[ _-]?code|(^|[^a-z])(pix|temp|tmp)([^a-z]|$)/;
 
+  const isVideo = (it) => it.type === 'video';
   const isShot = (it) => SHOT.test(plain(it.album)) || SHOT.test(plain(it.name)) || /(^|\/)screenshots?\//.test(plain(it.path));
 
   function isDownload(it) {
     const album = plain(it.album), path = plain(it.path);
-    if (/^whatsapp( images)?$/.test(album) || /whatsapp images\//.test(path)) return true;
+    if (/^whatsapp( images| video)?$/.test(album) || /whatsapp (images|video)\//.test(path)) return true;
     if (/^downloads?\//.test(path)) return true;
     // No navegador, "Downloads" também é o palpite para nomes desconhecidos: só vale quando veio da pasta mesmo
     return /^downloads?$/.test(album) && (it.src !== 'local' || it.guessedAlbum === false);
@@ -213,7 +219,7 @@
   }
 
   function quality(it, m) {
-    if (!m || isShot(it)) return [];
+    if (!m || isShot(it) || isVideo(it)) return []; // a miniatura não representa o vídeo inteiro
     if (m.p95 <= LIMITS.darkP95 && m.p999 <= LIMITS.darkP999) return ['dark'];
     const judged = Math.max(m.pw, m.ph) >= LIMITS.minSide && m.content >= LIMITS.content;
     // Página de texto também é quase toda branca, mas tem traços bem mais nítidos
@@ -226,6 +232,7 @@
     const old = ageDays(it, now) > days;
     if (old && isShot(it)) out.push('oldShot');
     else if (old && isDownload(it)) out.push('oldDownload');
+    if (isVideo(it)) return (it.size || 0) >= LIMITS.bigVideo ? [...out, 'bigVideo'] : out;
     if (old && (RECEIPT.test(plain(it.name)) || RECEIPT.test(plain(it.album)))) out.push('receipt');
     const dim = dimensions(it, m);
     if (dim && Math.max(dim[0], dim[1]) <= LIMITS.tinySide) out.push('lowRes');
@@ -234,7 +241,8 @@
 
   const CATEGORY = {
     exact: 'similar', similar: 'similar', oldDownload: 'old', oldShot: 'old',
-    blurry: 'quality', dark: 'quality', bright: 'quality', receipt: 'other', lowRes: 'other'
+    blurry: 'quality', dark: 'quality', bright: 'quality', receipt: 'other', lowRes: 'other',
+    bigVideo: 'big'
   };
 
   /* ---------- Grupos e sugestões ---------- */
@@ -277,7 +285,7 @@
         copies.set(it.id, []);
       }
       // Capturas de telas parecidas costumam ter conteúdos diferentes: só cópias idênticas são agrupadas
-      if (m.hash && !isShot(it)) compare.push({ id: it.id, hash: m.hash, color: m.color, pw: m.pw, ph: m.ph, std: m.std, date: it.date || 0 });
+      if (m.hash && !isShot(it)) compare.push({ id: it.id, hash: m.hash, color: m.color, pw: m.pw, ph: m.ph, std: m.std, date: it.date || 0, video: isVideo(it), duration: it.duration || 0 });
     });
     return { copies, compare };
   }

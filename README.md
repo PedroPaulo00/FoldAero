@@ -25,34 +25,107 @@ No app nativo, pastas e exclusão alteram os arquivos de verdade:
 - **Android 10 ou anterior:** sem lixeira do sistema, o item fica marcado no app até ser excluído de vez.
 - **iPhone:** pastas são álbuns do app Fotos e "Excluir" manda para "Apagados".
 - **Pasta oculta:** os arquivos ficam no armazenamento privado do app, fora do backup. Desinstalar o app os apaga.
-- **Localização:** a permissão de localização de mídia serve só para ocultar e copiar o arquivo original intacto.
-  Sem ela o Android zera o GPS gravado na foto. O app só a pede nesses momentos, não lê nem mostra esse dado.
+- **Localização:** a permissão de localização de mídia serve para ocultar e copiar o arquivo original intacto (sem ela o Android
+  zera o GPS gravado na foto) e para a busca por cidade, se ela for ligada. O app só a pede nesses momentos. Cópias editadas saem sem
+  localização.
 - **Pastas vazias:** as criadas no app continuam aparecendo em Álbuns quando ficam vazias, e podem ser excluídas.
   As demais pastas do aparelho só aparecem enquanto têm arquivos.
 
 ## Privacidade
 
 O app não acessa a internet: as permissões de rede são retiradas no manifesto, e só compartilhar envia um arquivo, pelo
-app que a pessoa escolher. Os dados do app ficam fora do backup do Android e da transferência entre aparelhos.
+app que a pessoa escolher (o mesmo vale para papel de parede, foto de contato e "Editar com"). Os dados do app ficam fora do backup do Android e da transferência entre aparelhos.
+
+No Android, com a Pasta oculta aberta, a tela não pode ser capturada nem gravada, e o app aparece em branco nos recentes. No iPhone,
+essa proteção não existe.
+
+A busca por cidade vem desligada. Ao ligar, o app lê as coordenadas gravadas nas fotos e nos vídeos e as guarda só no próprio
+aparelho; "Desligar" apaga o que foi guardado. A Pasta oculta, as pastas trancadas e a Lixeira nunca são lidas, e o que é
+ocultado, trancado ou excluído tem as coordenadas apagadas. No Android, a mesma permissão de localização de mídia já servia
+para manter o arquivo intacto ao copiar.
+
+## Favoritos
+
+No Android 11 ou mais novo, a estrela usa os favoritos do próprio sistema, que outras galerias também leem. Os marcados em versões
+anteriores continuam valendo no app, e a aba Favoritos oferece enviá-los ao Android.
 
 ## Limpeza Inteligente
 
-Em Álbuns ou no Menu Iniciar. Sugere fotos para excluir: cópias e parecidas, downloads e capturas antigos, borradas,
+Em Álbuns ou no Menu Iniciar. Sugere fotos e vídeos para excluir: cópias e parecidas, downloads e capturas antigos, borradas,
 escuras ou estouradas, comprovantes antigos (reconhecidos só pelo nome ou pasta) e de baixa resolução. A análise usa
 contas simples sobre miniaturas, no próprio aparelho, sem modelo baixado e sem rede. Guarda apenas números, nunca
 imagens.
 
 Nada é apagado sozinho: a exclusão é sempre escolhida por você e vai para a Lixeira de costume. A Pasta oculta e as
-pastas com bloqueio não são analisadas. Vídeos e GIFs ficam de fora. Testes das contas: `node scripts/test-cleanup.js`.
+pastas com bloqueio não são analisadas. Vídeos entram como cópia
+idêntica, parecido (mesma imagem e duração), gravação de tela ou download antigo, e vídeo grande (100 MB ou mais); no iPhone, sem o
+tamanho dos arquivos, só parecidos e antigos. GIFs ficam de fora. Testes das contas: `node scripts/test-cleanup.js`.
+
+## Grade
+
+No Android, fotos novas ou excluídas em outros apps aparecem sozinhas com o app aberto; no iPhone, ao voltar para o app. Em listas
+longas, uma alça surge na borda direita durante a rolagem: arraste-a para correr pelas datas.
+
+## Ordenar, filtrar e buscar
+
+Um botão na barra de comandos ordena por data, nome ou tamanho e filtra por fotos, vídeos, GIFs, capturas de tela ou favoritos.
+A ordem fica salva; o filtro vale só para a tela em que foi aplicado. A busca reconhece nome, tipo, álbum ou pasta e período.
+No iPhone não há ordem por tamanho.
+
+Com "Buscar também por cidade", a busca aceita cidade, estado e país ("Maringá", "Paraná", "Reino Unido"), e as cidades mais
+frequentes viram botões. A lista (`www/data/cities.txt`, do [GeoNames](https://www.geonames.org), CC BY 4.0) vai dentro do app, sem
+internet: os municípios do Brasil, com milhares de bairros e localidades para acertar perto das divisas, e as cidades com 5 mil
+habitantes ou mais no resto do mundo. A foto fica com o lugar conhecido mais próximo, a até 80 km, então junto de uma divisa ainda
+pode sair a cidade vizinha. No Android valem fotos e vídeos; no navegador, fotos JPEG; no iPhone ainda não há essa busca. Para atualizar a lista: `scripts/gen-cities.py`.
+Testes: `node scripts/test-places.js`.
+
+## Álbuns
+
+Toque longo numa pasta (ou "Organizar") para fixá-la no topo, escolher a capa e a cor, mudar a ordem ou tirá-la da lista. Em "Organizar", os
+álbuns também são arrastados pela alça. Ocultar da lista não apaga nem protege nada: as fotos continuam na aba Geral.
 
 ## Visualizador
 
 Fotos e vídeos abrem em tela cheia, sem as barras. Um toque mostra ou esconde as barras do app e as do sistema; elas não
-somem sozinhas. O app acompanha a rotação automática do aparelho, em pé e deitado. As cores seguem o tema da galeria. No Android, o vídeo usa o player
+somem sozinhas. O app acompanha a rotação automática do aparelho, em pé e deitado. Deslizar para baixo fecha, e a tira de miniaturas leva direto a outra foto. As cores seguem o tema da galeria. No Android, o vídeo usa o player
 próprio (Media3), com anterior e próximo: tocar troca de vídeo e segurar anda pelo vídeo. No iPhone, o player é o do sistema.
+
+No player do Android, o botão de opções traz velocidade (0,5× a 2×), legendas e faixa de áudio. Além das legendas embutidas, dá para
+escolher um arquivo SRT, VTT ou SSA; legendas antigas em Windows-1252 saem com os acentos certos. Deslizar na metade esquerda ajusta
+o brilho (só naquela tela) e na direita, o volume. A janela flutuante não abre para itens da Pasta oculta nem de pastas bloqueadas,
+e com ela aberta o tempo do bloqueio do app continua contando. No navegador há velocidade, legendas SRT/VTT e janela flutuante.
+
+Ainda nas opções do player, "Quadro atual como foto" salva a imagem que está na tela em tamanho original, e "Cortar vídeo" grava um
+trecho em arquivo novo, sem recomprimir: a qualidade é a mesma, mas o início se ajusta ao quadro-chave mais próximo e o local da
+gravação não vai para a cópia. O corte aceita MP4 (H.264, HEVC, com som AAC) e WebM; outros formatos são recusados com aviso. No
+navegador dá para salvar o quadro, não cortar. No iPhone, nenhum dos dois.
 
 Vídeos `.avi` funcionam no Android com imagem em DivX 4+/Xvid, H.264 ou Motion JPEG (este decodificado pelo próprio app). DivX 3 e
 MS-MPEG4 dependem de um codec que os aparelhos não trazem: o player avisa. O iPhone e o navegador não reproduzem `.avi`.
+
+## Fotos especiais
+
+O app reconhece estas fotos pelo próprio arquivo, sem internet: `www/js/special.js` lê só alguns trechos dele. No Android, os selos da
+grade vêm do índice do sistema (Android 11+), sem abrir foto nenhuma.
+
+- **Em movimento** (Google, Samsung e o antigo MicroVideo): o botão "Movimento" toca o vídeo guardado dentro da foto. Alguns celulares
+  gravam esse vídeo em HEVC, que nem todo navegador abre. As da Samsung sem marcação no índice ganham o selo depois de abertas.
+- **360° e panorama:** as que trazem essa informação abrem em uma visão que se arrasta e amplia (`www/js/panorama.js`, WebGL).
+  Panorama comum de celular, sem essa marca, continua sendo uma foto larga.
+- **Ultra HDR:** "Ver em HDR" abre a foto com o brilho estendido. Precisa de Android 14+ e de tela HDR; sem isso o botão não aparece.
+- **Rajadas:** fotos da mesma rajada, reconhecidas pelo nome do arquivo e na mesma pasta, viram um bloco só em Geral e nos álbuns.
+  Marcar o bloco marca todas; contagens e exclusões consideram cada foto. No visualizador, "Rajada" abre todas e "Manter só esta" manda
+  as outras para a Lixeira, sempre com confirmação e sem levar as favoritas. Para ver tudo solto, desligue em "Ordenar e filtrar".
+
+No Android, girar um JPEG e corrigir a data não tocam no vídeo, no HDR nem no 360°. Salvar por cima pelo editor grava a imagem de novo e
+perde isso; o app avisa antes. No iPhone, só as rajadas com nome reconhecível são agrupadas. Testes: `node scripts/test-special.js`.
+
+## Edição e data
+
+O editor recorta, gira, espelha, redimensiona e ajusta cores, com desfazer e refazer por etapas. Ao salvar, escolha entre criar uma cópia
+ou substituir o original (JPEG e PNG); os dados da câmera e o local são mantidos. No visualizador, "Girar" mostra "Salvar giro": em
+JPEG só a marca de orientação muda, sem recomprimir a imagem. Em Detalhes, "Corrigir data" grava a data no próprio arquivo (JPEG, PNG
+e WebP). No iPhone, só a cópia editada está disponível.
 
 ## Bloqueio
 
